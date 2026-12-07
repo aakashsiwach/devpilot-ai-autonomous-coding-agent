@@ -126,6 +126,10 @@ class SandboxRunner:
                     "/tmp": "rw,noexec,nosuid,nodev,size=64m",
                     "/workspace": "rw,noexec,nosuid,nodev,size=64m",
                 },
+                log_config=docker.types.LogConfig(
+                    type="json-file",
+                    config={"max-size": "1m", "max-file": "1"},
+                ),
                 environment={
                     "HOME": "/tmp",
                     "PYTHONDONTWRITEBYTECODE": "1",

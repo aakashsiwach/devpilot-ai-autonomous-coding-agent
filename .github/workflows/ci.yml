@@ -38,5 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f backend/sandbox_image/Dockerfile -t devpilot-python-sandbox:ci backend/sandbox_image
+      - run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --cpus 1 --pids-limit 64 --user 10001:10001 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --entrypoint python devpilot-python-sandbox:ci -c "import pytest; print(pytest.__version__)"
       - run: cp .env.example .env
       - run: docker compose -f docker-compose.yml -f docker-compose.sandbox.yml config --quiet
