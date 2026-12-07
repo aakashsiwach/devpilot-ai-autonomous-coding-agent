@@ -19,8 +19,17 @@ CREATE TABLE IF NOT EXISTS repositories (
   clone_url TEXT NOT NULL,
   default_branch TEXT NOT NULL DEFAULT 'main',
   indexed_commit_sha TEXT,
+  index_status TEXT NOT NULL DEFAULT 'pending',
+  indexed_file_count INTEGER NOT NULL DEFAULT 0,
+  indexed_chunk_count INTEGER NOT NULL DEFAULT 0,
+  index_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS index_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS indexed_file_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS indexed_chunk_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS index_error TEXT;
+
 CREATE TABLE IF NOT EXISTS code_files (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   repository_id UUID NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
@@ -33,14 +42,20 @@ CREATE TABLE IF NOT EXISTS code_files (
 CREATE TABLE IF NOT EXISTS code_chunks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   file_id UUID NOT NULL REFERENCES code_files(id) ON DELETE CASCADE,
-  symbol TEXT, chunk_type TEXT, content TEXT NOT NULL,
-  start_line INTEGER, end_line INTEGER,
+  symbol TEXT,
+  chunk_type TEXT,
+  content TEXT NOT NULL,
+  start_line INTEGER,
+  end_line INTEGER,
   embedding VECTOR(1536),
   metadata JSONB NOT NULL DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS code_chunks_embedding_hnsw
   ON code_chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS code_chunks_content_fts
+  ON code_chunks USING gin (to_tsvector('english', coalesce(content, '')));
+
 CREATE TABLE IF NOT EXISTS tasks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   repository_id UUID NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
