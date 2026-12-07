@@ -2,16 +2,34 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.graph import run_task_graph
 from app.core.config import settings
-from app.models import ApprovalRequest, Repository, RepositoryCreate, Task, TaskCreate, TaskStatus
+from app.db import get_session
+from app.db_models import CodeFileRecord
+from app.models import (
+    ApprovalRequest,
+    CodeSearchRequest,
+    Repository,
+    RepositoryCreate,
+    Task,
+    TaskCreate,
+    TaskStatus,
+)
+from app.rag.index_tasks import run_repository_index
+from app.rag.search import search_repository
 from app.store import repositories, tasks
 
-app = FastAPI(title=settings.app_name, version="0.1.0", description="Human-supervised AI coding agent API")
+app = FastAPI(
+    title=settings.app_name,
+    version="0.2.0",
+    description="Human-supervised AI coding agent API",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -33,24 +51,93 @@ def create_repository(payload: RepositoryCreate) -> Repository:
     return repository
 
 
-@app.post("/api/v1/repositories/{repository_id}/index")
-def index_repository(repository_id: str) -> dict[str, str]:
+def _index_repository_background(repository_id: str, clone_url: str, branch: str) -> None:
+    repository = repositories.get(repository_id)
+    if repository is None:
+        return
+    repository.index_status = "indexing"
+    try:
+        result = run_repository_index(repository_id, clone_url, branch)
+        repository.index_status = "indexed"
+        repository.indexed = True
+        repository.index_error = None
+        repository.indexed_commit_sha = result["commit_sha"]
+        repository.indexed_file_count = result["files_seen"]
+        repository.indexed_chunk_count = result["indexed_chunks_total"]
+    except Exception as exc:
+        repository.index_status = "failed"
+        repository.index_error = str(exc)[:2000]
+
+
+@app.post("/api/v1/repositories/{repository_id}/index", status_code=202)
+def index_repository(repository_id: str, background_tasks: BackgroundTasks) -> dict[str, str]:
     repository = repositories.get(repository_id)
     if not repository:
         raise HTTPException(status_code=404, detail="Repository not found")
-    # This only records the request. Remote clone/indexing is not enabled in this scaffold.
-    return {"repository_id": repository_id, "status": "indexing_not_configured"}
+    if repository.index_status in {"queued", "indexing"}:
+        raise HTTPException(status_code=409, detail="Repository indexing is already running")
+    repository.index_status = "queued"
+    repository.index_error = None
+    background_tasks.add_task(
+        _index_repository_background,
+        repository.id,
+        repository.clone_url,
+        repository.default_branch,
+    )
+    return {"repository_id": repository_id, "status": "queued"}
+
+
+@app.get("/api/v1/repositories/{repository_id}/index")
+def repository_index_status(repository_id: str) -> dict:
+    repository = repositories.get(repository_id)
+    if not repository:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    return {
+        "repository_id": repository_id,
+        "status": repository.index_status,
+        "indexed_commit_sha": repository.indexed_commit_sha,
+        "indexed_file_count": repository.indexed_file_count,
+        "indexed_chunk_count": repository.indexed_chunk_count,
+        "error": repository.index_error,
+    }
 
 
 @app.get("/api/v1/repositories/{repository_id}/structure")
 def repository_structure(repository_id: str) -> dict:
     if repository_id not in repositories:
         raise HTTPException(status_code=404, detail="Repository not found")
-    return {
-        "repository_id": repository_id,
-        "files": [],
-        "message": "Connect a secure indexing workspace to populate files.",
-    }
+    session = get_session()
+    try:
+        files = session.scalars(
+            select(CodeFileRecord)
+            .where(CodeFileRecord.repository_id == repository_id)
+            .order_by(CodeFileRecord.path)
+        ).all()
+        return {
+            "repository_id": repository_id,
+            "files": [
+                {"path": item.path, "language": item.language, "checksum": item.checksum}
+                for item in files
+            ],
+        }
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Repository index database is unavailable") from exc
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/repositories/{repository_id}/search")
+def search_repository_code(repository_id: str, payload: CodeSearchRequest) -> dict:
+    if repository_id not in repositories:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    repository = repositories[repository_id]
+    if repository.index_status != "indexed":
+        raise HTTPException(status_code=409, detail="Repository must be indexed before code search")
+    try:
+        results = search_repository(repository_id, payload.query, payload.limit)
+        return {"repository_id": repository_id, "query": payload.query, "results": results}
+    except (RuntimeError, SQLAlchemyError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/tasks", response_model=Task, status_code=202)
@@ -106,7 +193,7 @@ async def task_events(task_id: str) -> StreamingResponse:
                 break
             while last < len(current.events):
                 event = current.events[last]
-                yield f"event: agent_status\ndata: {json.dumps(event)}\n\n"
+                yield f"event: agent_status\\ndata: {json.dumps(event)}\\n\\n"
                 last += 1
             if current.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.REJECTED}:
                 break
@@ -128,18 +215,18 @@ def run_task(task_id: str) -> dict:
     task.diff = result.get("diff", "")
     task.review = result.get("review", "")
     task.errors = result.get("errors", [])
-
-    # Never request approval for an empty or invalid patch.
     if not task.diff.strip() or task.errors:
         task.status = TaskStatus.FAILED
         task.events.append({
             "step": "plan_and_patch",
             "status": "failed",
-            "message": "No valid patch was generated. Repository retrieval and model-backed patch generation are not configured yet.",
+            "message": (
+                "No valid patch was generated. Repository retrieval and "
+                "model-backed patch generation are not configured yet."
+            ),
             "errors": task.errors,
         })
         return {"task_id": task_id, "status": task.status, "plan": task.plan, "errors": task.errors}
-
     task.status = TaskStatus.WAITING_APPROVAL
     task.events.append({
         "step": "plan_and_patch",
