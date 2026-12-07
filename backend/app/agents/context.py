@@ -17,7 +17,7 @@ def load_task_context(
     if not indexed_commit_sha:
         raise RuntimeError("Repository has no indexed commit; index it before creating a coding task")
 
-    # The search index is commit-specific. Do not mix current source with stale embeddings.
+    # Retrieve against the persisted index, then ensure raw source still matches that commit.
     chunks = search_repository(repository_id, query, limit=12)
     if not chunks:
         raise RuntimeError("Code retrieval returned no relevant chunks for this task")
@@ -38,11 +38,10 @@ def load_task_context(
             path = chunk["path"]
             if path not in ranked_paths:
                 ranked_paths.append(path)
-        selected_paths = ranked_paths[:4]
 
         source_files: dict[str, str] = {}
         total_chars = 0
-        for path in selected_paths:
+        for path in ranked_paths[:4]:
             item = files_by_path.get(path)
             if item is None or not should_index_path(
                 item.path,
@@ -56,17 +55,21 @@ def load_task_context(
                 max_bytes=settings.index_max_file_bytes,
             )
             text = raw.decode("utf-8")
-            if "\x00" in text:
+            if "\\x00" in text:
+                continue
+            # Only send complete files to the model. Never diff against truncated source.
+            if len(text) > 18_000:
                 continue
             remaining = 48_000 - total_chars
-            if remaining <= 0:
+            if remaining <= 0 or len(text) > remaining:
                 break
-            text = text[:min(18_000, remaining)]
             source_files[path] = text
             total_chars += len(text)
 
         if not source_files:
-            raise RuntimeError("No safe, current Python source files were available for patching")
+            raise RuntimeError(
+                "No complete, safe Python source files under 18 KB were retrieved for patching"
+            )
 
         selected = [
             {
