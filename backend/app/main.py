@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from uuid import UUID
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -106,11 +107,15 @@ def repository_index_status(repository_id: str) -> dict:
 def repository_structure(repository_id: str) -> dict:
     if repository_id not in repositories:
         raise HTTPException(status_code=404, detail="Repository not found")
+    try:
+        repo_uuid = UUID(repository_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Repository not found") from exc
     session = get_session()
     try:
         files = session.scalars(
             select(CodeFileRecord)
-            .where(CodeFileRecord.repository_id == repository_id)
+            .where(CodeFileRecord.repository_id == repo_uuid)
             .order_by(CodeFileRecord.path)
         ).all()
         return {
