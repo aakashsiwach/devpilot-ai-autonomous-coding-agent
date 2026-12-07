@@ -13,7 +13,6 @@ from app.core.config import settings
 from app.db_models import CodeChunkRecord, CodeFileRecord, RepositoryRecord
 from app.integrations.github_source import GitHubRepositorySource, parse_github_url
 from app.integrations.github_app import get_github_token
-from app.integrations.github_app import get_github_token
 from app.rag.chunker import CodeChunk, chunk_python_file
 from app.rag.embeddings import EmbeddingService
 from app.rag.file_policy import should_index_path
