@@ -16,6 +16,7 @@ class TaskStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     WAITING_APPROVAL = "waiting_approval"
+    APPROVED = "approved"
     TESTING = "testing"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -56,7 +57,7 @@ class CodeSearchRequest(BaseModel):
 class TaskCreate(BaseModel):
     repository_id: str
     description: str = Field(min_length=8, max_length=8000)
-    base_branch: str = "main"
+    base_branch: str | None = None
     auto_test: bool = True
     create_pr: bool = False
 
@@ -66,12 +67,17 @@ class Task(BaseModel):
     repository_id: str
     description: str
     base_branch: str = "main"
+    base_commit_sha: str | None = None
     auto_test: bool = True
     create_pr: bool = False
     status: TaskStatus = TaskStatus.QUEUED
-    plan: list[str] = Field(default_factory=list)
+    plan: dict[str, Any] = Field(default_factory=dict)
     diff: str = ""
-    review: str = ""
+    patch_files: list[dict[str, str]] = Field(default_factory=list)
+    review: dict[str, Any] = Field(default_factory=dict)
+    review_approved: bool = False
+    revision_count: int = 0
+    retrieved_paths: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     events: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
@@ -79,7 +85,7 @@ class Task(BaseModel):
 
 
 class ApprovalRequest(BaseModel):
-    comment: str | None = None
+    comment: str | None = Field(default=None, max_length=2000)
 
 
 class TaskEvent(BaseModel):
