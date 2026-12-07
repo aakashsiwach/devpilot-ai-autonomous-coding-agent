@@ -26,7 +26,7 @@ def test_repair_prompt_marks_logs_untrusted_and_bounds_them():
     assert "Fix the parser" in prompt
     assert "AUTONOMOUS TEST-FAILURE REPAIR REQUEST" in prompt
     assert "UNTRUSTED" in prompt
-    assert "fresh human approval" in prompt.lower()
+    assert "human must approve this new patch before tests run" in prompt.lower()
     assert len(prompt) < 15000
 
 
