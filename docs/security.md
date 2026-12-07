@@ -1,27 +1,32 @@
 # Security model and production checklist
 
-## Threats
-- Prompt injection in source files, comments, READMEs, tests and dependency metadata.
-- Malicious generated code, test scripts and package install hooks.
-- Credential exfiltration through prompts, logs, environment variables or network calls.
-- Cross-tenant repository/index leakage.
-- Resource exhaustion, oversized output and infinite agent loops.
-- Malicious patches, path traversal, symlink attacks and dependency confusion.
+## Current Phase 3 protections
+- GitHub source access remains read-only.
+- Repository HEAD must match the indexed commit SHA before source is supplied to the model.
+- Repository text and code comments are untrusted input; system prompts explicitly reject instructions embedded in repository content.
+- No shell, browser, filesystem write, network or GitHub write tools are exposed to the model.
+- Only complete, retrieved Python files are eligible patch targets.
+- Patch paths must exactly match retrieved paths; additions, deletions and renames are rejected.
+- Patch size, target file count and target file size are bounded.
+- Proposed source is parsed with Python AST; invalid syntax is rejected.
+- A separate AI reviewer call and a human approval gate precede any future apply operation.
+- Revision attempts are capped at two.
 
-## Mandatory controls
-- GitHub App with least-privilege permissions and short-lived installation tokens.
-- Per-user/project/repository authorization on every API and background task.
-- Never pass secrets into model context or sandbox environment.
-- Ephemeral microVM/VM sandbox per task, non-root, read-only base FS, bounded writable workspace.
-- Deny network egress by default; use explicit package mirrors/proxies when required.
-- CPU, memory, disk, process-count and wall-clock quotas.
-- Reject path traversal, symlink escapes, binary/oversized patch targets and changes outside workspace.
-- Parse and validate diffs before apply; enforce allowed file types and size limits.
-- Require human approval before applying patches to a branch or opening a PR.
-- Signed audit trail for approvals, tool calls, patch hashes and PR URLs.
-- Rate limits, per-tenant spending caps, request-size limits and abuse monitoring.
-- Encrypt data in transit/at rest; establish retention and deletion policies.
-- Pin dependencies and scan images/dependencies; run CI and security tests.
+## Remaining risks / missing controls
+- The reviewer currently uses a second call to the same configured model; it is not a separately hosted independent reviewer.
+- AST parsing does not execute tests, prove runtime behavior or detect all security defects.
+- The API has no authentication/RBAC and stores tasks, repository registrations and approvals in memory.
+- Patch application, worktree isolation and source checksum verification at apply time are not implemented.
+- The sandbox adapter still refuses to execute code.
+- GitHub App authorization, branch protection checks and PR publishing are not implemented.
+- Rate limits, per-tenant budgets, durable audit, retention controls and deployment secrets management are not complete.
 
-## Not production-ready
-The initial API uses an in-memory store. The sandbox adapter intentionally refuses to run code. The GitHub writer is an interface only. Do not enable arbitrary code execution or GitHub writes until the controls above are implemented and independently reviewed.
+## Required before production
+- Add authentication, tenant ownership and repository-level authorization to every API and worker job.
+- Persist task state, graph checkpoints, patch hashes and signed human approval records.
+- Apply patches only to disposable, isolated workspaces after re-verifying the base commit and original file checksums.
+- Use ephemeral microVM/VM execution for untrusted tests, non-root, read-only base filesystem, bounded writable workspace and egress denied by default.
+- Enforce CPU, memory, disk, process-count and wall-clock quotas.
+- Keep tokens out of prompts and sandboxes; use short-lived least-privilege GitHub App tokens.
+- Require explicit approval before branch pushes or PR creation.
+- Add security testing for prompt injection, path traversal, symlinks, malformed patches, dependency hooks and resource exhaustion.
