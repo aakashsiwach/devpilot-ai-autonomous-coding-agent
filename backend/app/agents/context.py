@@ -1,0 +1,86 @@
+"""Task-scoped source retrieval pinned to the repository index commit."""
+from __future__ import annotations
+
+from app.core.config import settings
+from app.integrations.github_source import GitHubRepositorySource, parse_github_url
+from app.rag.file_policy import should_index_path
+from app.rag.search import search_repository
+
+
+def load_task_context(
+    repository_id: str,
+    clone_url: str,
+    branch: str,
+    indexed_commit_sha: str,
+    query: str,
+) -> tuple[list[dict], dict[str, str]]:
+    if not indexed_commit_sha:
+        raise RuntimeError("Repository has no indexed commit; index it before creating a coding task")
+
+    # The search index is commit-specific. Do not mix current source with stale embeddings.
+    chunks = search_repository(repository_id, query, limit=12)
+    if not chunks:
+        raise RuntimeError("Code retrieval returned no relevant chunks for this task")
+
+    repository_name = parse_github_url(clone_url)
+    source = GitHubRepositorySource(token=settings.github_token)
+    try:
+        snapshot = source.get_snapshot(repository_name, branch)
+        if snapshot.commit_sha != indexed_commit_sha:
+            raise RuntimeError(
+                "Repository HEAD differs from the indexed commit. Re-index the repository "
+                "before running the coding agent."
+            )
+
+        files_by_path = {item.path: item for item in snapshot.files}
+        ranked_paths: list[str] = []
+        for chunk in chunks:
+            path = chunk["path"]
+            if path not in ranked_paths:
+                ranked_paths.append(path)
+        selected_paths = ranked_paths[:4]
+
+        source_files: dict[str, str] = {}
+        total_chars = 0
+        for path in selected_paths:
+            item = files_by_path.get(path)
+            if item is None or not should_index_path(
+                item.path,
+                item.size,
+                max_file_bytes=settings.index_max_file_bytes,
+            ):
+                continue
+            raw = source.read_blob(
+                repository_name,
+                item.sha,
+                max_bytes=settings.index_max_file_bytes,
+            )
+            text = raw.decode("utf-8")
+            if "\x00" in text:
+                continue
+            remaining = 48_000 - total_chars
+            if remaining <= 0:
+                break
+            text = text[:min(18_000, remaining)]
+            source_files[path] = text
+            total_chars += len(text)
+
+        if not source_files:
+            raise RuntimeError("No safe, current Python source files were available for patching")
+
+        selected = [
+            {
+                "path": chunk["path"],
+                "symbol": chunk["symbol"],
+                "start_line": chunk["start_line"],
+                "end_line": chunk["end_line"],
+                "score": chunk["score"],
+                "retrieval_methods": chunk["retrieval_methods"],
+                "content": chunk["content"][:6000],
+            }
+            for chunk in chunks
+            if chunk["path"] in source_files
+        ]
+        return selected, source_files
+    finally:
+        source.close()
