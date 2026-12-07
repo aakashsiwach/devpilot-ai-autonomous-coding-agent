@@ -2,7 +2,7 @@
 
 ## Phase 1 — Foundation
 - [x] Repository scaffold, API skeleton and frontend shell
-- [x] PostgreSQL schema for projects, repositories, code chunks, tasks and runs
+- [x] PostgreSQL schema for repository files, code chunks and embeddings
 - [x] LangGraph state graph skeleton
 - [x] Tree-sitter parser
 - [x] Sandbox and GitHub integration boundaries
@@ -21,33 +21,38 @@
 - [x] Reciprocal Rank Fusion and lexical-overlap reranking
 - [x] Index status, structure and search API routes
 - [x] Dashboard controls for indexing and code search
-- [ ] Move indexing jobs from in-process FastAPI BackgroundTasks to Celery
+- [ ] Move indexing jobs from FastAPI BackgroundTasks to Celery
 - [ ] Add Java, JavaScript/TypeScript and Ruby parsers
 - [ ] Add import/call graph and cross-file symbol relationships
 - [ ] Add labeled retrieval evaluation fixtures and report results
 
 ## Phase 3 — Coding workflow
 - [x] Commit-pinned retrieval context for coding tasks
-- [x] Structured planner output using Pydantic schemas
-- [x] Model-backed complete-file patch proposals using structured output
-- [x] Unified diff generation
+- [x] Structured planner and patch schemas
+- [x] Complete-file model patch proposals and unified diff generation
 - [x] Retrieved-path allowlist, Python syntax, size and changed-file validation
-- [x] Separate AI review call with structured findings
-- [x] Bounded revision loop (maximum two revisions)
-- [x] Human review UI to inspect, approve or reject proposed diffs
+- [x] Separate structured AI review and bounded revision loop
+- [x] Human review UI to inspect, approve or reject diffs
 - [ ] Persist task/run/checkpoint/approval state in PostgreSQL
 - [ ] Add durable LangGraph checkpointer and resumable workflows
-- [ ] Add patch application into an isolated workspace after approval
-- [ ] Add patch provenance, immutable approval audit record and source checksum verification at apply time
-- [ ] Improve reviewer independence with configurable second model and calibrated evaluation
+- [ ] Improve reviewer independence with configurable second model and evaluation
 
 ## Phase 4 — Validation and GitHub
-- [ ] Ephemeral sandbox provider with egress disabled
-- [ ] Test execution, logs, timeout/resource limits and artifacts
+- [x] Apply-time source re-fetch pinned to the approved commit
+- [x] Diff provenance reconstruction and validation before apply
+- [x] Disposable Docker test container with network disabled
+- [x] Non-root runner, read-only base FS, dropped capabilities and no-new-privileges
+- [x] CPU/memory/PID/wall-clock limits and ephemeral per-task volume
+- [x] Bounded test output and task-level test result tracking
+- [x] Explicit API/UI action required to execute an approved patch
+- [x] GitHub Git-data branch/commit writer and draft-PR endpoint gated by passing tests
+- [x] Separate dashboard controls for test execution and PR publication
 - [ ] Regression repair loop using sandbox test results
-- [ ] GitHub App installation auth and webhook validation
-- [ ] Branch/commit/PR adapter guarded by explicit approval
-- [ ] Security review of sandbox and patch-application boundary
+- [ ] Support project-specific offline dependency bundles and test commands
+- [ ] GitHub App installation auth, webhook validation and branch ruleset enforcement
+- [ ] Replace local Docker socket mode with a dedicated VM/microVM sandbox service
+- [ ] Durable test logs, artifacts, approval audit record and execution history
+- [ ] Independent security review and adversarial sandbox testing
 
 ## Phase 5 — Production readiness
 - [ ] Langfuse traces and feedback
@@ -57,4 +62,4 @@
 - [ ] Managed deployment and recovery procedures
 
 ## Definition of done
-A demo task starts from a pinned repository commit, cites relevant source files, produces a valid patch, passes sandboxed tests, requires human approval, and creates a PR only after that approval. Record the outcome in a reproducible evaluation run.
+A demo task starts from a pinned repository commit, produces a valid patch, passes sandboxed tests, requires human approval and creates a draft PR only after that approval. Persist the result in a reproducible evaluation run.

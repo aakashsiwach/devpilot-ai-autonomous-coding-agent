@@ -13,7 +13,14 @@ type Repository = {
   indexed_file_count: number;
   indexed_chunk_count: number;
 };
-type Task = { id: string; description: string; status: string; plan: Record<string, unknown> };
+type Task = {
+  id: string;
+  description: string;
+  status: string;
+  plan: Record<string, unknown>;
+  test_result?: { passed?: boolean; exit_code?: number | null; timed_out?: boolean };
+  pull_request_url?: string | null;
+};
 type TaskDiff = {
   base_commit_sha?: string | null;
   plan: { objective?: string; steps?: string[] };
@@ -24,6 +31,11 @@ type TaskDiff = {
   revision_count: number;
   retrieved_paths: string[];
   errors: string[];
+  test_result: { passed?: boolean; exit_code?: number | null; timed_out?: boolean; duration_seconds?: number; stdout?: string; stderr?: string };
+  pull_request_url?: string | null;
+  pull_request_branch?: string | null;
+  pull_request_commit_sha?: string | null;
+  publish_error?: string | null;
 };
 type IndexStatusResponse = {
   status: string;
@@ -55,6 +67,7 @@ export default function App() {
   const [selectedRepository, setSelectedRepository] = useState("");
   const [notice, setNotice] = useState("Connect a repository to start.");
   const [loading, setLoading] = useState(false);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`${API}${path}`, {
@@ -68,7 +81,12 @@ export default function App() {
     return response.json() as Promise<T>;
   }
 
-  useEffect(() => { setNotice("API ready. Register a GitHub repository to begin."); }, []);
+  useEffect(() => {
+    setNotice("API ready. Register a GitHub repository to begin.");
+    request<{ sandbox_enabled: boolean }>("/health")
+      .then((health) => setSandboxEnabled(Boolean(health.sandbox_enabled)))
+      .catch(() => setSandboxEnabled(false));
+  }, []);
 
   const selected = repositories.find((repo) => repo.id === selectedRepository);
 
@@ -164,7 +182,6 @@ export default function App() {
           description,
           base_branch: selected?.default_branch ?? "main",
           auto_test: true,
-          create_pr: false,
         }),
       });
       setTasks((current) => [task, ...current]);
@@ -215,7 +232,45 @@ export default function App() {
       const task = await request<Task>(`/tasks/${taskId}`);
       setTasks((current) => current.map((item) => item.id === taskId ? task : item));
       await loadTaskDiff(taskId);
-      setNotice("Patch approved. No files were written and no code was executed.");
+      setNotice("Patch approved. Run the isolated test step before creating a draft PR.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function executeApprovedPatch(taskId: string) {
+    setLoading(true);
+    try {
+      const result = await request<{ status: string; test_result?: TaskDiff["test_result"] }>(
+        `/tasks/${taskId}/execute`,
+        { method: "POST" },
+      );
+      const task = await request<Task>(`/tasks/${taskId}`);
+      setTasks((current) => current.map((item) => item.id === taskId ? task : item));
+      await loadTaskDiff(taskId);
+      setNotice(result.status === "completed"
+        ? "Sandbox tests passed. You can now create a draft Pull Request."
+        : `Sandbox execution finished: ${result.status}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function publishDraftPR(taskId: string) {
+    setLoading(true);
+    try {
+      const result = await request<{ pull_request_url: string; pull_request_number: number }>(
+        `/tasks/${taskId}/publish`,
+        { method: "POST" },
+      );
+      const task = await request<Task>(`/tasks/${taskId}`);
+      setTasks((current) => current.map((item) => item.id === taskId ? task : item));
+      await loadTaskDiff(taskId);
+      setNotice(`Draft Pull Request #${result.pull_request_number} created.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -298,7 +353,7 @@ export default function App() {
       <div className="panel-heading"><div><p className="eyebrow">03 / ASSIGN</p><h2>Engineering task</h2></div><span className="step">03</span></div>
       <form onSubmit={createTask}>
         <label>What should DevPilot solve?<textarea value={description} onChange={(e) => setDescription(e.target.value)} minLength={8} rows={4} placeholder="Example: Find where expired JWTs are accepted and explain the validation flow." required /></label>
-        <div className="guardrail"><span>◈</span><p><b>Human approval required</b><small>AI-generated diffs require your approval. Applying patches, executing tests and publishing PRs are not enabled yet.</small></p></div>
+        <div className="guardrail"><span>◈</span><p><b>Human approval before execution</b><small>Approved patches are tested in a disposable container with network access disabled. Draft PR publishing is a separate action and requires passing tests.</small></p></div>
         <button disabled={loading || !description.trim() || !selectedRepository}>Create engineering task <span>↗</span></button>
       </form>
     </section>
@@ -314,7 +369,16 @@ export default function App() {
             <button className="danger" disabled={loading} onClick={() => rejectPatch(task.id)}>Reject</button>
           </>}
           {task.status === "failed" && <button className="secondary" disabled={loading} onClick={() => loadTaskDiff(task.id)}>View result</button>}
-          {task.status === "approved" && <button className="secondary" disabled={loading} onClick={() => loadTaskDiff(task.id)}>View approved patch</button>}
+          {task.status === "approved" && <>
+            <button className="secondary" disabled={loading} onClick={() => loadTaskDiff(task.id)}>View approved patch</button>
+            <button disabled={loading || !sandboxEnabled} onClick={() => executeApprovedPatch(task.id)}>
+              {sandboxEnabled ? "Apply approved patch & run tests" : "Sandbox not enabled"}
+            </button>
+          </>}
+          {task.status === "testing" && <span className="pill">Sandbox tests running</span>}
+          {task.status === "completed" && task.test_result?.passed && !task.pull_request_url &&
+            <button disabled={loading} onClick={() => publishDraftPR(task.id)}>Create draft Pull Request ↗</button>}
+          {task.pull_request_url && <a className="pr-link" href={task.pull_request_url} target="_blank" rel="noreferrer">Open Pull Request ↗</a>}
         </div>
         {taskDetails[task.id] && <div className="task-detail">
           <div className="detail-meta"><span>Base commit: {taskDetails[task.id].base_commit_sha?.slice(0, 12) ?? "n/a"}</span><span>Revisions: {taskDetails[task.id].revision_count}</span></div>
@@ -322,6 +386,14 @@ export default function App() {
           {taskDetails[task.id].retrieved_paths.length > 0 && <p className="detail-paths"><b>Retrieved:</b> {taskDetails[task.id].retrieved_paths.join(", ")}</p>}
           {taskDetails[task.id].review.summary && <p className="detail-summary"><b>AI review:</b> {taskDetails[task.id].review.summary}</p>}
           {(taskDetails[task.id].review.findings ?? []).map((finding, index) => <p className="finding" key={index}><b>{finding.severity}</b> {finding.path ? `${finding.path}: ` : ""}{finding.finding}</p>)}
+          {taskDetails[task.id].test_result?.passed !== undefined && <div className="test-result">
+            <b>Sandbox tests: {taskDetails[task.id].test_result.passed ? "PASSED" : "FAILED"}</b>
+            <small>Exit code: {taskDetails[task.id].test_result.exit_code ?? "n/a"} · Duration: {taskDetails[task.id].test_result.duration_seconds ?? "n/a"}s · Timed out: {String(Boolean(taskDetails[task.id].test_result.timed_out))}</small>
+            {(taskDetails[task.id].test_result.stdout || taskDetails[task.id].test_result.stderr) &&
+              <pre>{[taskDetails[task.id].test_result.stdout, taskDetails[task.id].test_result.stderr].filter(Boolean).join("\n")}</pre>}
+          </div>}
+          {taskDetails[task.id].publish_error && <p className="error">{taskDetails[task.id].publish_error}</p>}
+          {taskDetails[task.id].pull_request_url && <p className="detail-paths">Draft PR: <a href={taskDetails[task.id].pull_request_url ?? undefined} target="_blank" rel="noreferrer">{taskDetails[task.id].pull_request_url}</a></p>}
           {taskDetails[task.id].errors.map((error, index) => <p className="error" key={index}>{error}</p>)}
           {taskDetails[task.id].diff && <pre className="diff-view">{taskDetails[task.id].diff}</pre>}
         </div>}

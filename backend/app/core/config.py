@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,11 +19,12 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
-    sandbox_image: str = "python:3.12-slim"
-    sandbox_timeout_seconds: int = 90
+    sandbox_enabled: bool = False
+    sandbox_image: str = "devpilot-python-sandbox:latest"
+    sandbox_timeout_seconds: int = Field(default=90, ge=5, le=300)
     sandbox_memory_limit: str = "512m"
-    sandbox_cpus: float = 1.0
-    sandbox_network: str = "none"
+    sandbox_cpus: float = Field(default=1.0, gt=0, le=4)
+    sandbox_pids_limit: int = Field(default=64, ge=16, le=256)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

@@ -41,6 +41,7 @@ class GitTreeFile:
     path: str
     sha: str
     size: int
+    mode: str = "100644"
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ class GitHubRepositorySource:
         if not _REPO_RE.fullmatch(repository):
             raise ValueError("Invalid repository identifier")
         if not branch or len(branch) > 250:
-            raise ValueError("Invalid branch")
+            raise ValueError("Invalid branch or commit reference")
         encoded_branch = quote(branch, safe="")
         commit = self._get_json(f"/repos/{repository}/commits/{encoded_branch}")
         commit_sha = commit.get("sha")
@@ -93,7 +94,12 @@ class GitHubRepositorySource:
         if tree.get("truncated"):
             raise RuntimeError("GitHub returned a truncated repository tree; refusing partial indexing")
         files = [
-            GitTreeFile(path=item["path"], sha=item["sha"], size=int(item.get("size") or 0))
+            GitTreeFile(
+                path=item["path"],
+                sha=item["sha"],
+                size=int(item.get("size") or 0),
+                mode=item.get("mode", "100644"),
+            )
             for item in tree.get("tree", [])
             if item.get("type") == "blob" and item.get("path") and item.get("sha")
         ]
