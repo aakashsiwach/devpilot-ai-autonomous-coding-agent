@@ -14,8 +14,16 @@ _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 def parse_github_url(url: str) -> str:
     parsed = urlparse(url.strip())
-    if parsed.scheme != "https" or parsed.hostname != "github.com":
-        raise ValueError("Only HTTPS GitHub.com repository URLs are supported")
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "github.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Only plain HTTPS GitHub.com repository URLs are supported")
     parts = [part for part in parsed.path.strip("/").split("/") if part]
     if len(parts) != 2:
         raise ValueError("Expected a repository URL like https://github.com/owner/repo")
