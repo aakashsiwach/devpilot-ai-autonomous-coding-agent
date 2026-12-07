@@ -8,9 +8,10 @@ import time
 
 from app.agents.repair import build_repair_instruction
 from app.core.config import Settings, settings
-from app.integrations.github_webhooks import _apply_event, _signature_valid
+from app.integrations.github_webhooks import _apply_event, _matches_task_repository, _signature_valid
 from app.models import Task
 from app.persistence import aggregate_metrics
+from app.store import repositories
 from app.sandbox.remote import RemoteSandboxRunner
 
 
@@ -190,3 +191,22 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
     assert result.artifacts[0]["sha256"] == hashlib.sha256(b"<testsuite/>").hexdigest()
     assert calls[0][1]["Authorization"] == "Bearer one-job-token"
     assert calls[0][2]["limits"]["network"] == "disabled"
+
+
+def test_webhook_task_match_is_scoped_to_repository(monkeypatch):
+    from types import SimpleNamespace
+
+    task = Task(repository_id="repo-a", description="Task A")
+    monkeypatch.setitem(
+        repositories,
+        "repo-a",
+        SimpleNamespace(clone_url="https://github.com/example/alpha"),
+    )
+
+    assert _matches_task_repository(
+        task, {"repository": {"full_name": "example/alpha"}}
+    )
+    assert not _matches_task_repository(
+        task, {"repository": {"full_name": "example/beta"}}
+    )
+    assert not _matches_task_repository(task, {})

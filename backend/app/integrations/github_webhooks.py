@@ -10,7 +10,8 @@ from fastapi import APIRouter, HTTPException, Request
 from app.core.config import settings
 from app.models import Task, utcnow
 from app.persistence import persist_task, record_webhook_delivery
-from app.store import tasks
+from app.integrations.github_source import parse_github_url
+from app.store import repositories, tasks
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["github-webhooks"])
 
@@ -20,6 +21,18 @@ def _signature_valid(secret: str, body: bytes, signature: str) -> bool:
         return False
     digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(f"sha256={digest}", signature)
+
+
+def _matches_task_repository(task: Task, payload: dict) -> bool:
+    incoming = str((payload.get("repository") or {}).get("full_name") or "").lower()
+    repository = repositories.get(task.repository_id)
+    if not incoming or repository is None:
+        return False
+    try:
+        expected = parse_github_url(repository.clone_url).lower()
+    except ValueError:
+        return False
+    return incoming == expected
 
 
 def _apply_event(task: Task, event_name: str, payload: dict) -> None:
@@ -62,7 +75,19 @@ def _apply_event(task: Task, event_name: str, payload: dict) -> None:
 async def receive_github_webhook(request: Request):
     if not settings.github_webhook_secret:
         raise HTTPException(status_code=503, detail="GitHub webhook secret is not configured")
-    body = await request.body()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > 2_000_000:
+                raise HTTPException(status_code=413, detail="GitHub webhook payload exceeds 2 MB")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from exc
+    body_buffer = bytearray()
+    async for chunk in request.stream():
+        if len(body_buffer) + len(chunk) > 2_000_000:
+            raise HTTPException(status_code=413, detail="GitHub webhook payload exceeds 2 MB")
+        body_buffer.extend(chunk)
+    body = bytes(body_buffer)
     signature = request.headers.get("x-hub-signature-256", "")
     delivery_id = request.headers.get("x-github-delivery", "")
     event_name = request.headers.get("x-github-event", "")
@@ -88,6 +113,8 @@ async def receive_github_webhook(request: Request):
     if not accepted:
         return {"accepted": True, "duplicate": True}
     for task in tasks.values():
+        if not _matches_task_repository(task, payload):
+            continue
         _apply_event(task, event_name, payload)
         if task.events and task.events[-1].get("step") == "github_webhook":
             persist_task(task, actor_id="github-webhook")

@@ -170,7 +170,7 @@ async def enforce_auth_rate_limits_and_persistence(request: Request, call_next):
             )
 
     response = await call_next(request)
-    if settings.persistence_enabled:
+    if settings.persistence_enabled and request.method not in {"GET", "HEAD", "OPTIONS"}:
         parts = [part for part in path.split("/") if part]
         try:
             if "tasks" in parts:
