@@ -13,6 +13,13 @@ type Repository = {
   indexed_chunk_count: number;
 };
 type Task = { id: string; description: string; status: string; plan: string[] };
+type IndexStatusResponse = {
+  status: string;
+  index_error?: string | null;
+  indexed_commit_sha?: string | null;
+  indexed_file_count?: number;
+  indexed_chunk_count?: number;
+};
 type SearchResult = {
   path: string;
   symbol: string;
@@ -90,9 +97,16 @@ export default function App() {
     if (!selected) return;
     setLoading(true);
     try {
-      const status = await request<Partial<Repository>>(`/repositories/${selected.id}/index`);
+      const status = await request<IndexStatusResponse>(`/repositories/${selected.id}/index`);
       setRepositories((current) => current.map((repo) =>
-        repo.id === selected.id ? { ...repo, ...status } : repo
+        repo.id === selected.id ? {
+          ...repo,
+          index_status: status.status,
+          index_error: status.error ?? status.index_error ?? null,
+          indexed_commit_sha: status.indexed_commit_sha ?? repo.indexed_commit_sha,
+          indexed_file_count: status.indexed_file_count ?? repo.indexed_file_count,
+          indexed_chunk_count: status.indexed_chunk_count ?? repo.indexed_chunk_count,
+        } : repo
       ));
       setNotice(`Repository index status: ${status.status ?? "unknown"}`);
     } catch (error) {
