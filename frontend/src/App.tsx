@@ -1,8 +1,27 @@
 import { FormEvent, useEffect, useState } from "react";
 
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api/v1";
-type Repository = { id: string; name: string; clone_url: string; indexed: boolean };
+type Repository = {
+  id: string;
+  name: string;
+  clone_url: string;
+  indexed: boolean;
+  index_status: string;
+  index_error?: string | null;
+  indexed_commit_sha?: string | null;
+  indexed_file_count: number;
+  indexed_chunk_count: number;
+};
 type Task = { id: string; description: string; status: string; plan: string[] };
+type SearchResult = {
+  path: string;
+  symbol: string;
+  content: string;
+  start_line: number;
+  end_line: number;
+  score: number;
+  retrieval_methods: string[];
+};
 
 export default function App() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -10,13 +29,16 @@ export default function App() {
   const [name, setName] = useState("My sample repository");
   const [cloneUrl, setCloneUrl] = useState("");
   const [description, setDescription] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [selectedRepository, setSelectedRepository] = useState("");
   const [notice, setNotice] = useState("Connect a repository to start.");
   const [loading, setLoading] = useState(false);
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`${API}${path}`, {
-      ...init, headers: { "Content-Type": "application/json", ...init?.headers }
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
@@ -25,37 +47,106 @@ export default function App() {
     return response.json() as Promise<T>;
   }
 
-  useEffect(() => { setNotice("API ready. Register a repository to begin."); }, []);
+  useEffect(() => { setNotice("API ready. Register a GitHub repository to begin."); }, []);
+
+  const selected = repositories.find((repo) => repo.id === selectedRepository);
 
   async function addRepository(event: FormEvent) {
-    event.preventDefault(); setLoading(true);
+    event.preventDefault();
+    setLoading(true);
     try {
       const repo = await request<Repository>("/repositories", {
-        method: "POST", body: JSON.stringify({ name, clone_url: cloneUrl, default_branch: "main" })
+        method: "POST",
+        body: JSON.stringify({ name, clone_url: cloneUrl, default_branch: "main" }),
       });
       setRepositories((current) => [...current, repo]);
       setSelectedRepository(repo.id);
-      setNotice("Repository registered. Remote indexing requires GitHub credentials and workspace policy.");
+      setNotice("Repository registered. Start indexing to enable semantic code search.");
       setCloneUrl("");
-    } catch (error) { setNotice(String(error)); }
-    finally { setLoading(false); }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function indexRepository() {
+    if (!selected) return;
+    setLoading(true);
+    try {
+      await request(`/repositories/${selected.id}/index`, { method: "POST" });
+      setRepositories((current) => current.map((repo) =>
+        repo.id === selected.id ? { ...repo, index_status: "queued" } : repo
+      ));
+      setNotice("Indexing started. Refresh status to check progress.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function refreshIndexStatus() {
+    if (!selected) return;
+    setLoading(true);
+    try {
+      const status = await request<Partial<Repository>>(`/repositories/${selected.id}/index`);
+      setRepositories((current) => current.map((repo) =>
+        repo.id === selected.id ? { ...repo, ...status } : repo
+      ));
+      setNotice(`Repository index status: ${status.status ?? "unknown"}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function searchCode(event: FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setLoading(true);
+    setSearchResults([]);
+    try {
+      const response = await request<{ results: SearchResult[] }>(
+        `/repositories/${selected.id}/search`,
+        { method: "POST", body: JSON.stringify({ query: searchQuery, limit: 8 }) },
+      );
+      setSearchResults(response.results);
+      setNotice(`Found ${response.results.length} relevant code chunks.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function createTask(event: FormEvent) {
     event.preventDefault();
-    if (!selectedRepository) { setNotice("Register a repository first."); return; }
+    if (!selectedRepository) {
+      setNotice("Register a repository first.");
+      return;
+    }
     setLoading(true);
     try {
       const task = await request<Task>("/tasks", {
-        method: "POST", body: JSON.stringify({
-          repository_id: selectedRepository, description, base_branch: "main", auto_test: true, create_pr: false
-        })
+        method: "POST",
+        body: JSON.stringify({
+          repository_id: selectedRepository,
+          description,
+          base_branch: "main",
+          auto_test: true,
+          create_pr: false,
+        }),
       });
       setTasks((current) => [task, ...current]);
       setDescription("");
-      setNotice(`Task ${task.id} queued. Workflow execution is available through the task API.`);
-    } catch (error) { setNotice(String(error)); }
-    finally { setLoading(false); }
+      setNotice(`Task ${task.id} queued. Coding-agent patch generation is the next phase.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
   }
 
   return <main className="shell">
@@ -65,36 +156,64 @@ export default function App() {
     </header>
     <section className="hero">
       <p className="eyebrow">YOUR AI ENGINEERING WORKSPACE</p>
-      <h1>Ship better code.<br/><span>With an agent on your team.</span></h1>
-      <p className="intro">Connect a repository, describe an engineering task, and review an AI-prepared change before it can be tested or published.</p>
+      <h1>Understand the code.<br/><span>Then change it with confidence.</span></h1>
+      <p className="intro">Connect a GitHub repository, index Python source, and retrieve relevant code with combined semantic and keyword search.</p>
     </section>
     <section className="grid">
       <article className="panel">
         <div className="panel-heading"><div><p className="eyebrow">01 / SOURCE</p><h2>Connect repository</h2></div><span className="step">01</span></div>
         <form onSubmit={addRepository}>
           <label>Repository name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
-          <label>Clone URL<input type="url" value={cloneUrl} onChange={(e) => setCloneUrl(e.target.value)} placeholder="https://github.com/org/project" required /></label>
+          <label>GitHub HTTPS URL<input type="url" value={cloneUrl} onChange={(e) => setCloneUrl(e.target.value)} placeholder="https://github.com/org/project" required /></label>
           <button disabled={loading}>Register repository <span>↗</span></button>
         </form>
         <div className="repo-list">
-          {repositories.map((repo) => <button className={selectedRepository === repo.id ? "repo selected" : "repo"} key={repo.id} onClick={() => setSelectedRepository(repo.id)}>
-            <span className="repo-icon">⌘</span><span><b>{repo.name}</b><small>{repo.clone_url}</small></span><em>{repo.indexed ? "Indexed" : "Registered"}</em>
+          {repositories.map((repo) => <button className={selectedRepository === repo.id ? "repo selected" : "repo"} key={repo.id} onClick={() => { setSelectedRepository(repo.id); setSearchResults([]); }}>
+            <span className="repo-icon">⌘</span><span><b>{repo.name}</b><small>{repo.clone_url}</small></span><em>{repo.index_status}</em>
           </button>)}
           {!repositories.length && <p className="empty">Your connected repositories will appear here.</p>}
         </div>
       </article>
       <article className="panel">
-        <div className="panel-heading"><div><p className="eyebrow">02 / ASSIGN</p><h2>Create engineering task</h2></div><span className="step">02</span></div>
-        <form onSubmit={createTask}>
-          <label>What should DevPilot solve?<textarea value={description} onChange={(e) => setDescription(e.target.value)} minLength={8} rows={5} placeholder="Example: Investigate expired JWT acceptance in the authentication middleware. Add regression tests." required /></label>
-          <div className="guardrail"><span>◈</span><p><b>Human approval required</b><small>Every proposed patch must be reviewed before execution or publishing.</small></p></div>
-          <button disabled={loading || !description.trim()}>Create task <span>↗</span></button>
-        </form>
+        <div className="panel-heading"><div><p className="eyebrow">02 / INDEX</p><h2>Repository intelligence</h2></div><span className="step">02</span></div>
+        {selected ? <>
+          <div className="index-summary">
+            <div><small>INDEX STATUS</small><strong>{selected.index_status}</strong></div>
+            <div><small>PYTHON FILES</small><strong>{selected.indexed_file_count}</strong></div>
+            <div><small>CODE CHUNKS</small><strong>{selected.indexed_chunk_count}</strong></div>
+          </div>
+          <div className="index-actions">
+            <button onClick={indexRepository} disabled={loading || selected.index_status === "indexing" || selected.index_status === "queued"}>Start indexing ↗</button>
+            <button className="secondary" onClick={refreshIndexStatus} disabled={loading}>Refresh status</button>
+          </div>
+          {selected.index_error && <p className="error">{selected.index_error}</p>}
+          {selected.indexed_commit_sha && <p className="commit">Indexed commit: {selected.indexed_commit_sha.slice(0, 12)}</p>}
+          <form onSubmit={searchCode} className="search-form">
+            <label>Search your codebase<input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="JWT expiry validation middleware" minLength={2} required /></label>
+            <button disabled={loading || selected.index_status !== "indexed"}>Search code <span>⌕</span></button>
+          </form>
+          <div className="search-results">
+            {searchResults.map((result, index) => <article className="result" key={`${result.path}-${result.start_line}-${index}`}>
+              <div className="result-heading"><b>{result.symbol || "module"}</b><small>{result.path}:{result.start_line}-{result.end_line}</small></div>
+              <pre>{result.content}</pre>
+              <small>Matched by {result.retrieval_methods.join(" + ")} · score {result.score.toFixed(4)}</small>
+            </article>)}
+            {!searchResults.length && <p className="empty">Search results will appear here after indexing.</p>}
+          </div>
+        </> : <p className="empty">Select a registered repository to start indexing and search.</p>}
       </article>
     </section>
     <section className="panel activity">
-      <div className="panel-heading"><div><p className="eyebrow">03 / ACTIVITY</p><h2>Engineering tasks</h2></div><span className="count">{tasks.length} tasks</span></div>
-      {tasks.length ? tasks.map((task) => <div className="task-row" key={task.id}><div><b>{task.description}</b><small>{task.id}</small></div><span className="pill">{task.status}</span></div>) : <p className="empty">No tasks yet. Register a repository and assign your first task.</p>}
+      <div className="panel-heading"><div><p className="eyebrow">03 / ASSIGN</p><h2>Engineering task</h2></div><span className="step">03</span></div>
+      <form onSubmit={createTask}>
+        <label>What should DevPilot solve?<textarea value={description} onChange={(e) => setDescription(e.target.value)} minLength={8} rows={4} placeholder="Example: Find where expired JWTs are accepted and explain the validation flow." required /></label>
+        <div className="guardrail"><span>◈</span><p><b>Human approval required</b><small>Code execution and GitHub publishing remain disabled until the sandbox and approval controls are complete.</small></p></div>
+        <button disabled={loading || !description.trim() || !selectedRepository}>Create engineering task <span>↗</span></button>
+      </form>
+    </section>
+    <section className="panel activity">
+      <div className="panel-heading"><div><p className="eyebrow">04 / ACTIVITY</p><h2>Engineering tasks</h2></div><span className="count">{tasks.length} tasks</span></div>
+      {tasks.length ? tasks.map((task) => <div className="task-row" key={task.id}><div><b>{task.description}</b><small>{task.id}</small></div><span className="pill">{task.status}</span></div>) : <p className="empty">No tasks yet. Register and index a repository before assigning coding tasks.</p>}
     </section>
     <footer><span>DEVPILOT AI</span><span>{notice}</span><span>HUMAN-IN-THE-LOOP BY DESIGN</span></footer>
   </main>;
