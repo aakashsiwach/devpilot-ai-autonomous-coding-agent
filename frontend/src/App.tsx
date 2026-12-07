@@ -5,6 +5,7 @@ type Repository = {
   id: string;
   name: string;
   clone_url: string;
+  default_branch: string;
   indexed: boolean;
   index_status: string;
   index_error?: string | null;
