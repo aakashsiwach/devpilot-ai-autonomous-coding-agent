@@ -6,19 +6,28 @@
 - [x] LangGraph state graph skeleton
 - [x] Tree-sitter parser
 - [x] Sandbox and GitHub integration boundaries
-- [ ] Persistent SQLAlchemy repositories and migrations
-- [ ] Authentication, RBAC and repository authorization
+- [ ] Persistent SQLAlchemy repositories and migrations for all API entities
+- [ ] Authentication, RBAC and repository ownership authorization
 
 ## Phase 2 — Repository intelligence
-- [ ] Secure repository fetch/clone to isolated workspace
-- [ ] Ignore secrets, generated files, vendored folders and oversized files
-- [ ] Incremental indexing by commit SHA and file checksum
-- [ ] Embedding generation with model/dimension validation
-- [ ] Hybrid lexical/vector retrieval and reranking
-- [ ] Source mapping to path and line range
+- [x] Secure GitHub REST source reader (HTTPS GitHub.com only; read-only)
+- [x] Recursive tree retrieval with truncated-tree protection
+- [x] Conservative Python allowlist, secret/generated-folder filters and file-size limits
+- [x] Syntax-aware Tree-sitter chunks with symbol and line metadata
+- [x] SHA-256 incremental file detection and stale-file removal
+- [x] OpenAI embedding adapter with 1536-dimension validation
+- [x] PostgreSQL + pgvector persistence and HNSW index
+- [x] Repository-scoped dense + full-text retrieval
+- [x] Reciprocal Rank Fusion and lexical-overlap reranking
+- [x] Index status, structure and search API routes
+- [x] Dashboard controls for indexing and code search
+- [ ] Move indexing jobs from in-process FastAPI BackgroundTasks to Celery
+- [ ] Add Java, JavaScript/TypeScript and Ruby parsers
+- [ ] Add import/call graph and cross-file symbol relationships
+- [ ] Add retrieval evaluation corpus with labeled expected files and report metrics
 
 ## Phase 3 — Coding workflow
-- [ ] Structured task plan and tool schemas
+- [ ] Structured task plan and tool schemas grounded in retrieved source
 - [ ] Model-backed patch generation with strict output schema
 - [ ] Diff parsing, path validation and patch application
 - [ ] Independent code review and policy checks
@@ -38,18 +47,6 @@
 - [ ] Metrics, alerting, quotas and cost attribution
 - [ ] Load, failure-injection and security tests
 - [ ] Managed deployment and recovery procedures
-
-## 10-day MVP sequence
-1. API, local environment and CI
-2. Tree-sitter and repository scanner
-3. Chunking, embeddings and pgvector retrieval
-4. LangGraph planner/retriever
-5. Patch schema, generation and review
-6. Isolated test runner integration
-7. GitHub App branch/PR adapter with approval gate
-8. Dashboard for tasks, events and diffs
-9. Tracing and benchmark run
-10. Deploy, document, demo and validate.
 
 ## Definition of done
 A demo task starts from a pinned repository commit, cites relevant source files, produces a valid patch, passes sandboxed tests, requires human approval, and creates a PR only after approval. Record the outcome in a reproducible evaluation run.
