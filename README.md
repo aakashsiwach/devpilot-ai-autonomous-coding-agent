@@ -1,32 +1,32 @@
 # DevPilot AI — Autonomous Software Engineering Agent
 
-DevPilot is a human-supervised coding-agent starter project. It connects to a source repository, indexes code, plans a change, drafts a patch, validates it, and prepares a reviewable result.
+DevPilot is a human-supervised coding-agent starter project. Its intended workflow is to understand a repository, investigate an issue, draft a change, validate it, and prepare a reviewable Pull Request.
 
-> **Status:** Engineering starter / MVP scaffold. External services (GitHub OAuth/App, OpenAI, Langfuse, managed Postgres/Redis and production sandbox infrastructure) require configuration. Do not use this scaffold to execute untrusted code in a shared production host.
+> **Current status:** Foundation scaffold. The API, LangGraph skeleton, Python parser, frontend shell, database schema, worker boundary, CI and documentation are included. Repository cloning/indexing, live LLM patch generation, persistent task state, sandbox execution and GitHub write operations still need implementation and credentials.
 
-## MVP capabilities
-- FastAPI service with health, project, repository, task, diff and approval endpoints.
-- LangGraph workflow with explicit planning, retrieval, patch drafting, review and approval checkpoints.
-- Tree-sitter based Python symbol extraction (with a safe fallback when the parser is unavailable).
-- Embedding/retrieval interfaces and PostgreSQL + pgvector schema.
-- Background worker boundary using Celery and Redis.
-- Docker execution adapter with conservative defaults and clear production hardening requirements.
-- React + TypeScript dashboard shell with task submission and status display.
-- Docker Compose, GitHub Actions CI, evaluation fixtures and architecture/security docs.
+## Included
+- FastAPI API skeleton for repositories, tasks, events, diffs and approval.
+- LangGraph state graph with planner, retrieval, patch and review nodes.
+- Tree-sitter Python symbol parser.
+- PostgreSQL + pgvector schema and retrieval interface.
+- Celery + Redis worker configuration.
+- Explicit sandbox and GitHub integration boundaries (execution/writes disabled).
+- React + TypeScript dashboard.
+- Docker Compose, GitHub Actions CI, security/architecture docs and evaluation fixtures.
 
 ## Architecture
-`React UI → FastAPI → Celery/Redis → LangGraph → Repository index (Tree-sitter + pgvector) → Patch review → Human approval → Isolated test runner → PR adapter`
+`React UI → FastAPI → Celery/Redis → LangGraph → Repository index (Tree-sitter + pgvector) → Patch review → Human approval → Isolated test runner → GitHub PR adapter`
 
-See [architecture](docs/architecture.md), [security](docs/security.md), and [implementation plan](docs/implementation-plan.md).
+See [architecture](docs/architecture.md), [security](docs/security.md), [API](docs/api.md), and [implementation plan](docs/implementation-plan.md).
 
 ## Quick start
-Requirements: Docker Desktop / Docker Engine with Compose.
+Requirements: Docker Engine/Desktop with Compose.
 
 1. Copy environment configuration:
    ```bash
    cp .env.example .env
    ```
-2. Set `OPENAI_API_KEY` if you want live LLM calls. The API can start without it; task execution reports a clear configuration error for model-dependent actions.
+2. Optionally set `OPENAI_API_KEY` for future model integration. The current graph does not yet call an LLM.
 3. Start services:
    ```bash
    docker compose up --build
@@ -49,9 +49,6 @@ Run tests:
 cd backend && pytest
 ```
 
-## Configuration
-See [.env.example](.env.example). Never commit `.env`, GitHub tokens, model keys, repository credentials, or production logs.
-
 ## API overview
 - `GET /api/v1/health`
 - `POST /api/v1/repositories`
@@ -61,14 +58,15 @@ See [.env.example](.env.example). Never commit `.env`, GitHub tokens, model keys
 - `GET /api/v1/tasks/{task_id}`
 - `GET /api/v1/tasks/{task_id}/events` (SSE)
 - `GET /api/v1/tasks/{task_id}/diff`
+- `POST /api/v1/tasks/{task_id}/run`
 - `POST /api/v1/tasks/{task_id}/approve`
 - `POST /api/v1/tasks/{task_id}/reject`
 
-The API currently uses an in-memory development store. Replace it with the SQLAlchemy persistence layer before multi-worker or production use.
+The API currently uses an in-memory development store. The graph returns a planning outline but deliberately does not fabricate patches. As a result, tasks fail safely rather than requesting approval for an empty diff.
 
 ## Security notes
-- The included runner is an adapter boundary, not a hardened hostile-code sandbox.
-- Keep network access disabled for code execution; use ephemeral isolated workers/VMs for untrusted code.
+- The included runner is an interface, not a hardened hostile-code sandbox; it intentionally refuses to execute code.
+- Use ephemeral isolated VMs/microVMs for untrusted code, with network egress denied by default.
 - Use short-lived, least-privilege GitHub App installation tokens.
 - Store secrets in a secret manager; never place secrets in prompts or agent state.
 - Human approval is mandatory before any write/push action.
@@ -78,14 +76,10 @@ The API currently uses an in-memory development store. Replace it with the SQLAl
 ```
 backend/       FastAPI, LangGraph, indexing, sandbox and tests
 frontend/      React + TypeScript dashboard
-infrastructure Docker Compose and container definitions
-evaluation/    benchmark tasks and measurement harness
+evaluation/    benchmark tasks and measurement notes
 docs/          architecture, API, security and delivery plan
 .github/       CI workflow
 ```
-
-## Development status
-This repository is a working foundation, not a claim of a fully autonomous production coding agent. See [TODO](docs/implementation-plan.md) for phased completion and validation gates.
 
 ## License
 MIT — see [LICENSE](LICENSE).
