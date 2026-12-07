@@ -17,7 +17,7 @@ from app.sandbox.workspace import is_safe_workspace_path
 
 
 @dataclass
-class TestResult:
+class SandboxTestResult:
     exit_code: int | None
     stdout: str
     stderr: str
@@ -77,7 +77,7 @@ class SandboxRunner:
             archive.addfile(ready, io.BytesIO(b""))
         return buffer.getvalue()
 
-    def run_tests(self, files: dict[str, str]) -> TestResult:
+    def run_tests(self, files: dict[str, str]) -> SandboxTestResult:
         if not settings.sandbox_enabled:
             raise RuntimeError(
                 "Sandbox execution is disabled. Configure the isolated Docker runner and set SANDBOX_ENABLED=true."
@@ -146,7 +146,7 @@ class SandboxRunner:
                 time.sleep(0.25)
             else:
                 container.kill()
-                return TestResult(
+                return SandboxTestResult(
                     exit_code=124,
                     stdout="Sandbox wall-clock limit exceeded; container was terminated.",
                     stderr="",
@@ -159,7 +159,7 @@ class SandboxRunner:
             decoded = output.decode("utf-8", errors="replace")[-60_000:]
             exit_code = state.get("ExitCode")
             timed_out = exit_code == 124
-            return TestResult(
+            return SandboxTestResult(
                 exit_code=exit_code,
                 stdout=decoded,
                 stderr="",

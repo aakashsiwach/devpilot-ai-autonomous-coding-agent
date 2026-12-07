@@ -32,3 +32,11 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run build
+
+  sandbox-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f backend/sandbox_image/Dockerfile -t devpilot-python-sandbox:ci backend/sandbox_image
+      - run: cp .env.example .env
+      - run: docker compose -f docker-compose.yml -f docker-compose.sandbox.yml config --quiet

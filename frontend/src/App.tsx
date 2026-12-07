@@ -182,7 +182,6 @@ export default function App() {
           description,
           base_branch: selected?.default_branch ?? "main",
           auto_test: true,
-          create_pr: false,
         }),
       });
       setTasks((current) => [task, ...current]);

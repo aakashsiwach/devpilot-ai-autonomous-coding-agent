@@ -163,7 +163,6 @@ def create_task(payload: TaskCreate) -> Task:
         description=payload.description,
         base_branch=payload.base_branch or repositories[payload.repository_id].default_branch,
         auto_test=payload.auto_test,
-        create_pr=payload.create_pr,
     )
     tasks[task.id] = task
     task.events.append({"step": "queued", "status": "completed", "message": "Task accepted"})

@@ -60,7 +60,6 @@ class TaskCreate(BaseModel):
     description: str = Field(min_length=8, max_length=8000)
     base_branch: str | None = None
     auto_test: bool = True
-    create_pr: bool = False
 
 
 class Task(BaseModel):
@@ -70,7 +69,6 @@ class Task(BaseModel):
     base_branch: str = "main"
     base_commit_sha: str | None = None
     auto_test: bool = True
-    create_pr: bool = False
     status: TaskStatus = TaskStatus.QUEUED
     plan: dict[str, Any] = Field(default_factory=dict)
     diff: str = ""

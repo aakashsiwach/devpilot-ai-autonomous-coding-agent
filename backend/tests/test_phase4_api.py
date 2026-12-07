@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import app.main as main_module
 from app.agents.patching import build_unified_diff
 from app.models import TaskStatus, utcnow
-from app.sandbox.runner import TestResult
+from app.sandbox.runner import SandboxTestResult
 from app.store import repositories, tasks
 
 
@@ -72,7 +72,7 @@ def test_execute_records_passing_sandbox_result(monkeypatch):
     class FakeRunner:
         def run_tests(self, files):
             assert "app/auth.py" in files
-            return TestResult(0, "2 passed in 0.12s", "", duration_seconds=0.12)
+            return SandboxTestResult(0, "2 passed in 0.12s", "", duration_seconds=0.12)
 
     monkeypatch.setattr(main_module, "SandboxRunner", FakeRunner)
     response = client.post(f"/api/v1/tasks/{task.id}/execute")
@@ -90,7 +90,7 @@ def test_execute_marks_failed_tests_and_never_publishes(monkeypatch):
 
     class FakeRunner:
         def run_tests(self, files):
-            return TestResult(1, "1 failed", "assertion failed")
+            return SandboxTestResult(1, "1 failed", "assertion failed")
 
     monkeypatch.setattr(main_module, "SandboxRunner", FakeRunner)
     response = client.post(f"/api/v1/tasks/{task.id}/execute")
