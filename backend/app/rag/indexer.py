@@ -74,7 +74,6 @@ class RepositoryIndexer:
                 f"limit is {settings.index_max_files}"
             )
 
-        embedder = self.embedder or EmbeddingService()
         existing_rows = self.session.scalars(
             select(CodeFileRecord).where(CodeFileRecord.repository_id == record.id)
         ).all()
@@ -98,9 +97,11 @@ class RepositoryIndexer:
                     source_text = raw.decode("utf-8")
                 except UnicodeDecodeError:
                     skipped_invalid_files += 1
+                    self._remove_existing_file(existing.get(item.path))
                     continue
-                if "\x00" in source_text:
+                if "\\x00" in source_text:
                     skipped_invalid_files += 1
+                    self._remove_existing_file(existing.get(item.path))
                     continue
                 checksum = hashlib.sha256(raw).hexdigest()
                 file_record = existing.get(item.path)
@@ -145,31 +146,31 @@ class RepositoryIndexer:
                     pending.append((file_record, chunk))
                 changed_files += 1
 
-            # Remove files deleted or made ineligible in the current complete repository snapshot.
             for path, old_record in existing.items():
                 if path not in candidate_paths:
-                    self.session.execute(
-                        delete(CodeChunkRecord).where(CodeChunkRecord.file_id == old_record.id)
-                    )
-                    self.session.delete(old_record)
+                    self._remove_existing_file(old_record)
 
-        for offset in range(0, len(pending), 64):
-            batch = pending[offset:offset + 64]
-            vectors = embedder.embed_documents([chunk.content for _, chunk in batch])
-            if len(vectors) != len(batch) or any(len(vector) != 1536 for vector in vectors):
-                raise ValueError("Embedding output does not match the configured VECTOR(1536) schema")
-            for (file_record, chunk), vector in zip(batch, vectors, strict=True):
-                self.session.add(CodeChunkRecord(
-                    file_id=file_record.id,
-                    symbol=chunk.symbol,
-                    chunk_type=chunk.chunk_type,
-                    content=chunk.content,
-                    start_line=chunk.start_line,
-                    end_line=chunk.end_line,
-                    embedding=vector,
-                    meta_data={"path": chunk.path, "language": "python"},
-                ))
-                indexed_chunks += 1
+        if pending:
+            embedder = self.embedder or EmbeddingService()
+            for offset in range(0, len(pending), 64):
+                batch = pending[offset:offset + 64]
+                vectors = embedder.embed_documents([chunk.content for _, chunk in batch])
+                if len(vectors) != len(batch) or any(len(vector) != 1536 for vector in vectors):
+                    raise ValueError(
+                        "Embedding output does not match the configured VECTOR(1536) schema"
+                    )
+                for (file_record, chunk), vector in zip(batch, vectors, strict=True):
+                    self.session.add(CodeChunkRecord(
+                        file_id=file_record.id,
+                        symbol=chunk.symbol,
+                        chunk_type=chunk.chunk_type,
+                        content=chunk.content,
+                        start_line=chunk.start_line,
+                        end_line=chunk.end_line,
+                        embedding=vector,
+                        meta_data={"path": chunk.path, "language": "python"},
+                    ))
+                    indexed_chunks += 1
 
         unchanged_file_ids = [
             existing[path].id for path in unchanged_paths if path in existing
@@ -179,7 +180,6 @@ class RepositoryIndexer:
                 CodeChunkRecord.file_id.in_(unchanged_file_ids)
             )
         ) or 0) if unchanged_file_ids else 0
-
         file_count = int(self.session.scalar(
             select(func.count(CodeFileRecord.id)).where(
                 CodeFileRecord.repository_id == record.id
@@ -201,3 +201,11 @@ class RepositoryIndexer:
             "chunks_created": indexed_chunks,
             "indexed_chunks_total": record.indexed_chunk_count,
         }
+
+    def _remove_existing_file(self, file_record: CodeFileRecord | None) -> None:
+        if file_record is None:
+            return
+        self.session.execute(
+            delete(CodeChunkRecord).where(CodeChunkRecord.file_id == file_record.id)
+        )
+        self.session.delete(file_record)
