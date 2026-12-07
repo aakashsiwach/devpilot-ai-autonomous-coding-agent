@@ -15,6 +15,7 @@ type Repository = {
 type Task = { id: string; description: string; status: string; plan: string[] };
 type IndexStatusResponse = {
   status: string;
+  error?: string | null;
   index_error?: string | null;
   indexed_commit_sha?: string | null;
   indexed_file_count?: number;
