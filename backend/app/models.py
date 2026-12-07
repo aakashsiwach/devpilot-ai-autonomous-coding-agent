@@ -3,7 +3,9 @@ from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.integrations.github_source import parse_github_url
 
 
 def utcnow() -> datetime:
@@ -25,6 +27,12 @@ class RepositoryCreate(BaseModel):
     clone_url: str
     default_branch: str = "main"
 
+    @field_validator("clone_url")
+    @classmethod
+    def validate_github_repository(cls, value: str) -> str:
+        repository = parse_github_url(value)
+        return f"https://github.com/{repository}"
+
 
 class Repository(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
@@ -32,7 +40,17 @@ class Repository(BaseModel):
     clone_url: str
     default_branch: str = "main"
     indexed: bool = False
+    index_status: str = "pending"
+    index_error: str | None = None
+    indexed_commit_sha: str | None = None
+    indexed_file_count: int = 0
+    indexed_chunk_count: int = 0
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class CodeSearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=2000)
+    limit: int = Field(default=8, ge=1, le=20)
 
 
 class TaskCreate(BaseModel):
