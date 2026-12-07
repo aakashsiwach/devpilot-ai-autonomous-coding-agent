@@ -74,7 +74,6 @@ try:
         "end": END,
     })
     builder.add_edge("revise", "validate")
-    builder.add_edge("review", END) if False else None
 
     coding_graph = builder.compile()
 except ImportError:
