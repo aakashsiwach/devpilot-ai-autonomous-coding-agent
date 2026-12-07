@@ -12,7 +12,18 @@ type Repository = {
   indexed_file_count: number;
   indexed_chunk_count: number;
 };
-type Task = { id: string; description: string; status: string; plan: string[] };
+type Task = { id: string; description: string; status: string; plan: Record<string, unknown> };
+type TaskDiff = {
+  base_commit_sha?: string | null;
+  plan: { objective?: string; steps?: string[] };
+  diff: string;
+  patch_files: { path: string; content: string; explanation: string }[];
+  review: { approved?: boolean; summary?: string; findings?: { severity: string; path?: string | null; finding: string }[] };
+  review_approved: boolean;
+  revision_count: number;
+  retrieved_paths: string[];
+  errors: string[];
+};
 type IndexStatusResponse = {
   status: string;
   error?: string | null;
@@ -34,6 +45,7 @@ type SearchResult = {
 export default function App() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskDetails, setTaskDetails] = useState<Record<string, TaskDiff>>({});
   const [name, setName] = useState("My sample repository");
   const [cloneUrl, setCloneUrl] = useState("");
   const [description, setDescription] = useState("");
@@ -149,14 +161,77 @@ export default function App() {
         body: JSON.stringify({
           repository_id: selectedRepository,
           description,
-          base_branch: "main",
+          base_branch: selected?.default_branch ?? "main",
           auto_test: true,
           create_pr: false,
         }),
       });
       setTasks((current) => [task, ...current]);
       setDescription("");
-      setNotice(`Task ${task.id} queued. Coding-agent patch generation is the next phase.`);
+      setNotice(`Task ${task.id} queued. Run the agent to generate a reviewable patch.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function runAgent(taskId: string) {
+    setLoading(true);
+    try {
+      const response = await request<{ status: string; errors?: string[] }>(`/tasks/${taskId}/run`, {
+        method: "POST",
+      });
+      const task = await request<Task>(`/tasks/${taskId}`);
+      setTasks((current) => current.map((item) => item.id === taskId ? task : item));
+      await loadTaskDiff(taskId);
+      setNotice(response.status === "waiting_approval"
+        ? "Patch generated, validated and approved by the AI reviewer. Human approval is now required."
+        : `Agent finished with status: ${response.status}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadTaskDiff(taskId: string) {
+    try {
+      const detail = await request<TaskDiff>(`/tasks/${taskId}/diff`);
+      setTaskDetails((current) => ({ ...current, [taskId]: detail }));
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function approvePatch(taskId: string) {
+    setLoading(true);
+    try {
+      await request(`/tasks/${taskId}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ comment: "Human review approved" }),
+      });
+      const task = await request<Task>(`/tasks/${taskId}`);
+      setTasks((current) => current.map((item) => item.id === taskId ? task : item));
+      await loadTaskDiff(taskId);
+      setNotice("Patch approved. No files were written and no code was executed.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function rejectPatch(taskId: string) {
+    setLoading(true);
+    try {
+      await request(`/tasks/${taskId}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ comment: "Human reviewer rejected this patch" }),
+      });
+      const task = await request<Task>(`/tasks/${taskId}`);
+      setTasks((current) => current.map((item) => item.id === taskId ? task : item));
+      setNotice("Patch rejected. No files were written.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -222,13 +297,34 @@ export default function App() {
       <div className="panel-heading"><div><p className="eyebrow">03 / ASSIGN</p><h2>Engineering task</h2></div><span className="step">03</span></div>
       <form onSubmit={createTask}>
         <label>What should DevPilot solve?<textarea value={description} onChange={(e) => setDescription(e.target.value)} minLength={8} rows={4} placeholder="Example: Find where expired JWTs are accepted and explain the validation flow." required /></label>
-        <div className="guardrail"><span>◈</span><p><b>Human approval required</b><small>Code execution and GitHub publishing remain disabled until the sandbox and approval controls are complete.</small></p></div>
+        <div className="guardrail"><span>◈</span><p><b>Human approval required</b><small>AI-generated diffs require your approval. Applying patches, executing tests and publishing PRs are not enabled yet.</small></p></div>
         <button disabled={loading || !description.trim() || !selectedRepository}>Create engineering task <span>↗</span></button>
       </form>
     </section>
     <section className="panel activity">
       <div className="panel-heading"><div><p className="eyebrow">04 / ACTIVITY</p><h2>Engineering tasks</h2></div><span className="count">{tasks.length} tasks</span></div>
-      {tasks.length ? tasks.map((task) => <div className="task-row" key={task.id}><div><b>{task.description}</b><small>{task.id}</small></div><span className="pill">{task.status}</span></div>) : <p className="empty">No tasks yet. Register and index a repository before assigning coding tasks.</p>}
+      {tasks.length ? tasks.map((task) => <article className="task-card" key={task.id}>
+        <div className="task-row"><div><b>{task.description}</b><small>{task.id}</small></div><span className="pill">{task.status}</span></div>
+        <div className="task-actions">
+          {task.status === "queued" && <button disabled={loading} onClick={() => runAgent(task.id)}>Run coding agent ↗</button>}
+          {task.status === "waiting_approval" && <>
+            <button className="secondary" disabled={loading} onClick={() => loadTaskDiff(task.id)}>Review patch</button>
+            <button disabled={loading} onClick={() => approvePatch(task.id)}>Approve patch</button>
+            <button className="danger" disabled={loading} onClick={() => rejectPatch(task.id)}>Reject</button>
+          </>}
+          {task.status === "failed" && <button className="secondary" disabled={loading} onClick={() => loadTaskDiff(task.id)}>View result</button>}
+          {task.status === "approved" && <button className="secondary" disabled={loading} onClick={() => loadTaskDiff(task.id)}>View approved patch</button>}
+        </div>
+        {taskDetails[task.id] && <div className="task-detail">
+          <div className="detail-meta"><span>Base commit: {taskDetails[task.id].base_commit_sha?.slice(0, 12) ?? "n/a"}</span><span>Revisions: {taskDetails[task.id].revision_count}</span></div>
+          {taskDetails[task.id].plan.objective && <p className="detail-summary"><b>Plan:</b> {taskDetails[task.id].plan.objective}</p>}
+          {taskDetails[task.id].retrieved_paths.length > 0 && <p className="detail-paths"><b>Retrieved:</b> {taskDetails[task.id].retrieved_paths.join(", ")}</p>}
+          {taskDetails[task.id].review.summary && <p className="detail-summary"><b>AI review:</b> {taskDetails[task.id].review.summary}</p>}
+          {(taskDetails[task.id].review.findings ?? []).map((finding, index) => <p className="finding" key={index}><b>{finding.severity}</b> {finding.path ? `${finding.path}: ` : ""}{finding.finding}</p>)}
+          {taskDetails[task.id].errors.map((error, index) => <p className="error" key={index}>{error}</p>)}
+          {taskDetails[task.id].diff && <pre className="diff-view">{taskDetails[task.id].diff}</pre>}
+        </div>}
+      </article>) : <p className="empty">No tasks yet. Register and index a repository before assigning coding tasks.</p>}
     </section>
     <footer><span>DEVPILOT AI</span><span>{notice}</span><span>HUMAN-IN-THE-LOOP BY DESIGN</span></footer>
   </main>;
