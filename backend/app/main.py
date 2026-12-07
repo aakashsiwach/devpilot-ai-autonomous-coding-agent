@@ -198,7 +198,7 @@ async def task_events(task_id: str) -> StreamingResponse:
                 break
             while last < len(current.events):
                 event = current.events[last]
-                yield f"event: agent_status\\ndata: {json.dumps(event)}\\n\\n"
+                yield f"event: agent_status\ndata: {json.dumps(event)}\n\n"
                 last += 1
             if current.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.REJECTED}:
                 break
