@@ -79,4 +79,4 @@ The indexing API currently uses FastAPI's in-process background task mechanism a
 - No import/call graph or cross-file symbol graph yet.
 - RRF + lexical overlap is a baseline reranker, not a learned cross-encoder.
 - Embedding dimension is fixed at 1536 in the schema; changing model dimensions needs a migration.
-- No frontend indexing/search controls yet; use the API or Swagger UI.
+- The dashboard now exposes repository registration, index status, indexing trigger and code search controls.
