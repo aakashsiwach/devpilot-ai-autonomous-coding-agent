@@ -46,3 +46,21 @@ def test_task_requires_existing_repository():
         "description": "Fix expired token validation in authentication middleware",
     })
     assert response.status_code == 404
+
+def test_repository_index_status_and_search_gate():
+    client = TestClient(app)
+    created = client.post("/api/v1/repositories", json={
+        "name": "sample",
+        "clone_url": "https://github.com/example/sample",
+    })
+    repository_id = created.json()["id"]
+
+    status = client.get(f"/api/v1/repositories/{repository_id}/index")
+    assert status.status_code == 200
+    assert status.json()["status"] == "pending"
+
+    search = client.post(
+        f"/api/v1/repositories/{repository_id}/search",
+        json={"query": "JWT validation", "limit": 5},
+    )
+    assert search.status_code == 409
