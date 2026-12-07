@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -25,9 +25,7 @@ class RepositoryIndexer:
         embedder: EmbeddingService | None = None,
     ) -> None:
         self.session = session
-        self.source = source or GitHubRepositorySource(
-            token=settings.github_token,
-        )
+        self.source = source or GitHubRepositorySource(token=settings.github_token)
         self.embedder = embedder
 
     def index(self, repository_id: str, clone_url: str, branch: str = "main") -> dict:
@@ -82,9 +80,10 @@ class RepositoryIndexer:
         ).all()
         existing = {row.path: row for row in existing_rows}
         candidate_paths = {item.path for item in candidates}
+        unchanged_paths: set[str] = set()
         pending: list[tuple[CodeFileRecord, CodeChunk]] = []
         changed_files = 0
-        unchanged_files = 0
+        skipped_invalid_files = 0
         indexed_chunks = 0
 
         with tempfile.TemporaryDirectory(prefix="devpilot-index-") as temp_dir:
@@ -98,13 +97,15 @@ class RepositoryIndexer:
                 try:
                     source_text = raw.decode("utf-8")
                 except UnicodeDecodeError:
+                    skipped_invalid_files += 1
                     continue
                 if "\x00" in source_text:
+                    skipped_invalid_files += 1
                     continue
                 checksum = hashlib.sha256(raw).hexdigest()
                 file_record = existing.get(item.path)
                 if file_record is not None and file_record.checksum == checksum:
-                    unchanged_files += 1
+                    unchanged_paths.add(item.path)
                     continue
 
                 if file_record is None:
@@ -130,21 +131,21 @@ class RepositoryIndexer:
                 local_path.write_text(source_text, encoding="utf-8")
                 chunks = chunk_python_file(local_path, max_chars=6000)
                 if not chunks and source_text.strip():
-                    lines = source_text.splitlines()
+                    lines = source_text[:6000].splitlines()
                     chunks = [CodeChunk(
                         path=item.path,
                         symbol="<module>",
                         chunk_type="module",
                         content=source_text[:6000],
                         start_line=1,
-                        end_line=min(len(lines), max(1, source_text[:6000].count("\n") + 1)),
+                        end_line=max(1, len(lines)),
                     )]
                 for chunk in chunks:
                     chunk.path = item.path
                     pending.append((file_record, chunk))
                 changed_files += 1
 
-            # Remove files deleted or made ineligible in the current full repository snapshot.
+            # Remove files deleted or made ineligible in the current complete repository snapshot.
             for path, old_record in existing.items():
                 if path not in candidate_paths:
                     self.session.execute(
@@ -152,7 +153,6 @@ class RepositoryIndexer:
                     )
                     self.session.delete(old_record)
 
-        # Generate embeddings in bounded batches; verify the database's fixed 1536 dimensions.
         for offset in range(0, len(pending), 64):
             batch = pending[offset:offset + 64]
             vectors = embedder.embed_documents([chunk.content for _, chunk in batch])
@@ -171,32 +171,33 @@ class RepositoryIndexer:
                 ))
                 indexed_chunks += 1
 
+        unchanged_file_ids = [
+            existing[path].id for path in unchanged_paths if path in existing
+        ]
+        unchanged_chunks = int(self.session.scalar(
+            select(func.count(CodeChunkRecord.id)).where(
+                CodeChunkRecord.file_id.in_(unchanged_file_ids)
+            )
+        ) or 0) if unchanged_file_ids else 0
+
+        file_count = int(self.session.scalar(
+            select(func.count(CodeFileRecord.id)).where(
+                CodeFileRecord.repository_id == record.id
+            )
+        ) or 0)
         record.indexed_commit_sha = snapshot.commit_sha
         record.index_status = "indexed"
         record.index_error = None
-        record.indexed_file_count = len(candidates)
-        record.indexed_chunk_count = indexed_chunks + self._unchanged_chunk_count(record.id, existing, candidates)
+        record.indexed_file_count = file_count
+        record.indexed_chunk_count = indexed_chunks + unchanged_chunks
         self.session.commit()
         return {
             "repository": repository_name,
             "commit_sha": snapshot.commit_sha,
             "files_seen": len(candidates),
             "files_changed": changed_files,
-            "files_unchanged": unchanged_files,
+            "files_unchanged": len(unchanged_paths),
+            "files_skipped_invalid": skipped_invalid_files,
             "chunks_created": indexed_chunks,
             "indexed_chunks_total": record.indexed_chunk_count,
         }
-
-    def _unchanged_chunk_count(self, repository_id: UUID, existing: dict, candidates: list) -> int:
-        unchanged_paths = set(existing)
-        candidate_paths = {item.path for item in candidates}
-        keep_ids = [
-            row.id for path, row in existing.items()
-            if path in unchanged_paths & candidate_paths
-        ]
-        if not keep_ids:
-            return 0
-        from sqlalchemy import func
-        return int(self.session.scalar(
-            select(func.count(CodeChunkRecord.id)).where(CodeChunkRecord.file_id.in_(keep_ids))
-        ) or 0)
