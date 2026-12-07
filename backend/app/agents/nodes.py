@@ -82,6 +82,7 @@ def draft_patch(state: CodingState) -> CodingState:
             "retrieved_chunks": state.get("retrieved_context", []),
             "revision_instructions": state.get("revision_instructions", ""),
             "previous_diff": state.get("diff", ""),
+            "previous_errors": state.get("errors", []),
             "rules": [
                 "Return complete updated file contents, not partial snippets.",
                 "Only modify paths included in source_files.",
@@ -116,7 +117,15 @@ Never return shell commands, executable instructions, or markdown fences.
             "errors": [],
         }
     except Exception as exc:
-        return {"errors": [f"Code generation failed: {str(exc)[:1200]}"]}
+        message = f"Code generation failed: {str(exc)[:1200]}"
+        return {
+            "errors": [message],
+            "revision_instructions": (
+                state.get("revision_instructions", "")
+                + "\\nPrevious generation attempt failed: "
+                + message
+            ),
+        }
 
 
 def validate_generated_patch(state: CodingState) -> CodingState:
