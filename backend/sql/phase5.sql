@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS task_approval_records (
   approved_by VARCHAR(128),
   comment TEXT,
   approved_at TIMESTAMPTZ NOT NULL,
-  CONSTRAINT uq_task_approval_patch UNIQUE(task_id, patch_sha256)
+  CONSTRAINT uq_task_approval_patch_version UNIQUE(task_id, patch_sha256, approved_at)
 );
 
 CREATE TABLE IF NOT EXISTS task_audit_records (

@@ -183,7 +183,12 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
             return FakeResponse()
 
     monkeypatch.setattr("app.sandbox.remote.httpx.Client", FakeClient)
-    result = RemoteSandboxRunner().run_tests({"src/main.py": "print('ok')", "tests/test_main.py": ""})
+    digest = "c" * 64
+    result = RemoteSandboxRunner().run_tests({
+        "src/main.py": "print('ok')",
+        "tests/test_main.py": "",
+        "requirements.txt": f"requests==2.32.3 --hash=sha256:{digest}\n",
+    })
 
     assert result.passed
     assert result.stdout == "1 passed"
@@ -191,6 +196,9 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
     assert result.artifacts[0]["sha256"] == hashlib.sha256(b"<testsuite/>").hexdigest()
     assert calls[0][1]["Authorization"] == "Bearer one-job-token"
     assert calls[0][2]["limits"]["network"] == "disabled"
+    assert calls[0][2]["dependencies"][0]["name"] == "requests"
+    assert calls[0][2]["dependencies"][0]["sha256_hashes"] == [digest]
+    assert calls[0][2]["dependency_install_policy"]["mode"] == "offline-wheelhouse-only"
 
 
 def test_webhook_task_match_is_scoped_to_repository(monkeypatch):
@@ -210,3 +218,87 @@ def test_webhook_task_match_is_scoped_to_repository(monkeypatch):
         task, {"repository": {"full_name": "example/beta"}}
     )
     assert not _matches_task_repository(task, {})
+
+def test_offline_dependencies_require_exact_versions_and_hashes():
+    from app.sandbox.dependencies import dependency_profile_sha256, parse_offline_requirements
+
+    manifest = "requests==2.32.3 --hash=sha256:" + "a" * 64 + "\n"
+    parsed = parse_offline_requirements({"requirements.txt": manifest})
+
+    assert parsed == [{
+        "name": "requests",
+        "version": "2.32.3",
+        "sha256_hashes": ["a" * 64],
+        "source_manifest": "requirements.txt",
+    }]
+    assert len(dependency_profile_sha256(parsed)) == 64
+
+
+def test_offline_dependencies_reject_unpinned_and_unhashed_inputs():
+    from app.sandbox.dependencies import parse_offline_requirements
+
+    with pytest.raises(ValueError, match="exact-version"):
+        parse_offline_requirements({"requirements.txt": "requests>=2.0\n"})
+    with pytest.raises(ValueError, match="SHA-256"):
+        parse_offline_requirements({"requirements.txt": "requests==2.32.3\n"})
+
+
+def test_offline_dependencies_reject_urls_options_markers_and_duplicates():
+    from app.sandbox.dependencies import parse_offline_requirements
+
+    digest = "b" * 64
+    with pytest.raises(ValueError, match="Direct URLs"):
+        parse_offline_requirements({
+            "requirements.txt": f"package @ https://example.invalid/pkg.whl --hash=sha256:{digest}\n"
+        })
+    with pytest.raises(ValueError, match="pip option"):
+        parse_offline_requirements({"requirements.txt": "--index-url https://pypi.org/simple\n"})
+    with pytest.raises(ValueError, match="Duplicate"):
+        parse_offline_requirements({
+            "requirements.txt": (
+                f"requests==2.32.3 --hash=sha256:{digest}\n"
+                f"Requests==2.32.3 --hash=sha256:{digest}\n"
+            )
+        })
+
+
+def test_offline_dependencies_reject_hashless_requirements_manifest_before_network(monkeypatch):
+    monkeypatch.setattr(settings, "sandbox_remote_url", "https://runner.example")
+    monkeypatch.setattr(settings, "sandbox_remote_token", "token")
+
+    class ForbiddenClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            raise AssertionError("Network call must not happen for an unsafe manifest")
+
+    monkeypatch.setattr("app.sandbox.remote.httpx.Client", ForbiddenClient)
+    with pytest.raises(ValueError, match="SHA-256"):
+        RemoteSandboxRunner().run_tests({
+            "src/app.py": "pass\n",
+            "requirements.txt": "requests==2.32.3\n",
+        })
+
+def test_approval_audit_allows_reapproval_of_the_same_patch_version_hash():
+    from sqlalchemy import UniqueConstraint
+    from app.db_models import TaskApprovalRecord
+
+    constraints = [
+        constraint
+        for constraint in TaskApprovalRecord.__table__.constraints
+        if isinstance(constraint, UniqueConstraint)
+    ]
+    assert any(
+        tuple(column.name for column in constraint.columns)
+        == ("task_id", "patch_sha256", "approved_at")
+        for constraint in constraints
+    )
+
+

@@ -122,6 +122,7 @@ def persist_task(task: Task, actor_id: str | None = None) -> None:
             existing_approval = session.scalar(select(TaskApprovalRecord.id).where(
                 TaskApprovalRecord.task_id == task_id,
                 TaskApprovalRecord.patch_sha256 == patch_hash,
+                TaskApprovalRecord.approved_at == task.approved_at,
             ))
             if existing_approval is None:
                 session.add(TaskApprovalRecord(

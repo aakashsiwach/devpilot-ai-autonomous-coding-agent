@@ -82,7 +82,10 @@ class TaskStateRecord(Base):
 class TaskApprovalRecord(Base):
     __tablename__ = "task_approval_records"
     __table_args__ = (
-        UniqueConstraint("task_id", "patch_sha256", name="uq_task_approval_patch"),
+        UniqueConstraint(
+            "task_id", "patch_sha256", "approved_at",
+            name="uq_task_approval_patch_version",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)

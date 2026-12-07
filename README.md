@@ -51,7 +51,7 @@ Run tests: `cd backend && pytest`; lint: `cd backend && ruff check app tests`.
 - OAuth/session routes and RBAC are application foundations; perform a security review, configure HTTPS/Secure cookies, provision repository grants, and integrate your identity lifecycle before production.
 - Persistence and checkpointing need a live PostgreSQL deployment and a tested backup/restore procedure. Artifact bytes are currently stored in PostgreSQL; use private object storage at scale.
 - Langfuse is optional. Estimated cost accuracy depends on configuring the correct model pricing; the application does not yet enforce per-task token budgets.
-- The coding workflow still supports Python source files and the Phase 3 patch-size/file-count limits. It does not autonomously install project dependencies.
+- The coding workflow still supports Python source files and the Phase 3 patch-size/file-count limits. The remote adapter accepts only exact-version, SHA-256-hashed requirements*.txt manifests and forwards a normalized dependency profile; the external executor must provide a trusted offline wheelhouse and install binary wheels without network access. The local Docker runner still does not install project dependencies.
 - The worker/Celery infrastructure exists, but the current API coding execution path remains synchronous. A durable queue and idempotent worker orchestration remain production follow-up work.
 - No live GitHub App OAuth, private-repository, webhook, PostgreSQL failover, remote guest-escape or real-repository end-to-end test is claimed by CI.
 

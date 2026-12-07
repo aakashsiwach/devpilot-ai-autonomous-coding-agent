@@ -16,6 +16,8 @@ Before enabling this in production, configure database connection pooling, encry
 
 `SANDBOX_BACKEND=remote` selects the HTTPS `RemoteSandboxRunner`. It sends a bounded workspace and a fixed pytest command to `POST /v1/execute` with a bearer token. It validates paths, file/total sizes, timeout/resource hints, response shape, log length and artifact size/name.
 
+The remote adapter parses requirements*.txt manifests and accepts only exact == version pins with SHA-256 hashes; direct URLs, VCS, markers, extras, index options, nested includes and editable installs are rejected before the network call. It sends the normalized dependency profile and digest separately from source files. The external executor must resolve every package from a prebuilt trusted wheelhouse, install only binary wheels with hash checking and no index/network access, and never build source distributions inside a job.
+
 The remote service is not included. Deploy an independently isolated VM/microVM service and enforce all limits outside the guest before enabling it. The service contract, sample JSON and required executor-side controls are in [remote-sandbox-contract.md](remote-sandbox-contract.md). The local Docker socket runner remains a trusted development option only.
 
 Execution result and logs are saved with the task; artifacts are persisted to PostgreSQL and exposed via task-scoped listing/download routes. For high-volume production use, store artifact bytes in encrypted private object storage and retain metadata/checksums in PostgreSQL.

@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 import httpx
 
 from app.core.config import settings
+from app.sandbox.dependencies import dependency_profile_sha256, parse_offline_requirements
 from app.sandbox.runner import SandboxTestResult
 from app.sandbox.workspace import is_safe_workspace_path
 
@@ -40,6 +41,8 @@ class RemoteSandboxRunner:
         if total_bytes > 8_000_000:
             raise ValueError("Sandbox workspace exceeds the 8 MB limit")
 
+        dependencies = parse_offline_requirements(safe_files)
+        dependency_hash = dependency_profile_sha256(dependencies)
         started = time.monotonic()
         try:
             with httpx.Client(
@@ -53,6 +56,14 @@ class RemoteSandboxRunner:
                     headers={"Authorization": f"Bearer {settings.sandbox_remote_token}"},
                     json={
                         "files": safe_files,
+                        "dependencies": dependencies,
+                        "dependency_profile_sha256": dependency_hash,
+                        "dependency_install_policy": {
+                            "mode": "offline-wheelhouse-only",
+                            "require_hashes": True,
+                            "allow_source_distributions": False,
+                            "allow_network": False,
+                        },
                         "limits": {
                             "timeout_seconds": self.timeout_seconds,
                             "network": "disabled",

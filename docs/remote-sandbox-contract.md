@@ -14,7 +14,23 @@ The API makes an authenticated HTTPS request:
 {
   "files": {
     "src/module.py": "def value(): return 1",
-    "tests/test_module.py": "from src.module import value\ndef test_value(): assert value() == 1"
+    "tests/test_module.py": "from src.module import value\ndef test_value(): assert value() == 1",
+    "requirements.txt": "requests==2.32.3 --hash=sha256:<64-hex-wheel-hash>"
+  },
+  "dependencies": [
+    {
+      "name": "requests",
+      "version": "2.32.3",
+      "sha256_hashes": ["<64-hex-wheel-hash>"],
+      "source_manifest": "requirements.txt"
+    }
+  ],
+  "dependency_profile_sha256": "<sha256-of-normalized-dependency-list>",
+  "dependency_install_policy": {
+    "mode": "offline-wheelhouse-only",
+    "require_hashes": true,
+    "allow_source_distributions": false,
+    "allow_network": false
   },
   "limits": {
     "timeout_seconds": 90,
@@ -27,7 +43,7 @@ The API makes an authenticated HTTPS request:
 }
 ```
 
-The adapter accepts 1–200 files, at most 250 KB per file and 8 MB total. Workspace paths are validated before submission. No GitHub, OpenAI, database or app credentials are included in the payload.
+The adapter accepts 1–200 files, at most 250 KB per file and 8 MB total. Workspace paths are validated before submission. Requirements manifests must contain exact == versions and SHA-256 hashes; markers, extras, direct URLs, VCS, indexes, nested includes and editable installs are rejected. The normalized dependency profile and its digest are sent separately. No GitHub, OpenAI, database or app credentials are included in the payload.
 
 ## Response
 
@@ -60,6 +76,7 @@ The executor must enforce, not merely trust, the request's limits:
 - Do not mount the Docker socket or host paths, and do not forward GitHub, OpenAI, database or cloud credentials.
 - Enforce hard wall-clock, CPU, memory, disk, PID and output-size limits outside the guest.
 - Validate the test command against an allowlist; the current contract sends the fixed pytest command.
+- Install only exact-version, SHA-256-pinned dependencies from a prebuilt trusted wheelhouse. Require no-index, require-hashes and binary-only semantics; reject URLs, VCS, editable installs, dependency indexes, source distributions and unpinned requirements. Do not build dependencies from source inside the job.
 - Verify the caller token, rate limit requests, reject replayed job IDs if added, and isolate tenants/VM metadata.
 - Destroy the VM and all writable disks after completion, including on timeout or service failure.
 - Return logs and artifacts only from that execution, sanitize filenames/content types, and apply retention policies.
