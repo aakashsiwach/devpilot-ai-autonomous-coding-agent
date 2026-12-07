@@ -24,22 +24,30 @@
 - [ ] Move indexing jobs from in-process FastAPI BackgroundTasks to Celery
 - [ ] Add Java, JavaScript/TypeScript and Ruby parsers
 - [ ] Add import/call graph and cross-file symbol relationships
-- [ ] Add retrieval evaluation corpus with labeled expected files and report metrics
+- [ ] Add labeled retrieval evaluation fixtures and report results
 
 ## Phase 3 — Coding workflow
-- [ ] Structured task plan and tool schemas grounded in retrieved source
-- [ ] Model-backed patch generation with strict output schema
-- [ ] Diff parsing, path validation and patch application
-- [ ] Independent code review and policy checks
-- [ ] LangGraph checkpoint persistence and bounded retries
-- [ ] Human approval UI and immutable approval record
+- [x] Commit-pinned retrieval context for coding tasks
+- [x] Structured planner output using Pydantic schemas
+- [x] Model-backed complete-file patch proposals using structured output
+- [x] Unified diff generation
+- [x] Retrieved-path allowlist, Python syntax, size and changed-file validation
+- [x] Separate AI review call with structured findings
+- [x] Bounded revision loop (maximum two revisions)
+- [x] Human review UI to inspect, approve or reject proposed diffs
+- [ ] Persist task/run/checkpoint/approval state in PostgreSQL
+- [ ] Add durable LangGraph checkpointer and resumable workflows
+- [ ] Add patch application into an isolated workspace after approval
+- [ ] Add patch provenance, immutable approval audit record and source checksum verification at apply time
+- [ ] Improve reviewer independence with configurable second model and calibrated evaluation
 
 ## Phase 4 — Validation and GitHub
 - [ ] Ephemeral sandbox provider with egress disabled
 - [ ] Test execution, logs, timeout/resource limits and artifacts
-- [ ] Regression repair loop with max-attempt/token budgets
+- [ ] Regression repair loop using sandbox test results
 - [ ] GitHub App installation auth and webhook validation
-- [ ] Branch/commit/PR adapter guarded by approval
+- [ ] Branch/commit/PR adapter guarded by explicit approval
+- [ ] Security review of sandbox and patch-application boundary
 
 ## Phase 5 — Production readiness
 - [ ] Langfuse traces and feedback
@@ -49,4 +57,4 @@
 - [ ] Managed deployment and recovery procedures
 
 ## Definition of done
-A demo task starts from a pinned repository commit, cites relevant source files, produces a valid patch, passes sandboxed tests, requires human approval, and creates a PR only after approval. Record the outcome in a reproducible evaluation run.
+A demo task starts from a pinned repository commit, cites relevant source files, produces a valid patch, passes sandboxed tests, requires human approval, and creates a PR only after that approval. Record the outcome in a reproducible evaluation run.
