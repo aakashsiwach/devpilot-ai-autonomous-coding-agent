@@ -6,8 +6,9 @@
 - [x] LangGraph state graph skeleton
 - [x] Tree-sitter parser
 - [x] Sandbox and GitHub integration boundaries
-- [ ] Persistent SQLAlchemy repositories and migrations for all API entities
-- [ ] Authentication, RBAC and repository ownership authorization
+- [x] Additive PostgreSQL records for task snapshots, approvals, audit, test results, artifacts, grants, webhooks and usage
+- [x] Opt-in GitHub OAuth session, repository-role checks, CSRF guard and Redis rate limiter
+- [ ] Production user/tenant lifecycle, repository grant administration UI and security review
 
 ## Phase 2 — Repository intelligence
 - [x] Secure GitHub REST source reader (HTTPS GitHub.com only; read-only)
@@ -33,9 +34,9 @@
 - [x] Retrieved-path allowlist, Python syntax, size and changed-file validation
 - [x] Separate structured AI review and bounded revision loop
 - [x] Human review UI to inspect, approve or reject diffs
-- [ ] Persist task/run/checkpoint/approval state in PostgreSQL
-- [ ] Add durable LangGraph checkpointer and resumable workflows
-- [ ] Improve reviewer independence with configurable second model and evaluation
+- [x] PostgreSQL task snapshots and versioned approval-by-patch-hash records
+- [x] Durable LangGraph PostgreSQL checkpoint adapter and interrupted-task resume endpoint
+- [ ] Add independently hosted reviewer model and evaluated reviewer calibration
 
 ## Phase 4 — Validation and GitHub
 - [x] Apply-time source re-fetch pinned to the approved commit
@@ -47,19 +48,28 @@
 - [x] Explicit API/UI action required to execute an approved patch
 - [x] GitHub Git-data branch/commit writer and draft-PR endpoint gated by passing tests
 - [x] Separate dashboard controls for test execution and PR publication
-- [ ] Regression repair loop using sandbox test results
-- [ ] Support project-specific offline dependency bundles and test commands
-- [ ] GitHub App installation auth, webhook validation and branch ruleset enforcement
-- [ ] Replace local Docker socket mode with a dedicated VM/microVM sandbox service
-- [ ] Durable test logs, artifacts, approval audit record and execution history
-- [ ] Independent security review and adversarial sandbox testing
+- [x] External VM/microVM runner client contract with bounded workspace, logs and artifact validation
+- [x] Database-backed execution logs and artifact metadata/download routes
+- [x] Bounded test-failure repair proposal; every revised patch resets approval and requires a new human decision
+- [ ] Deploy and independently security-test the remote VM/microVM executor
+- [ ] Add project-specific offline dependency bundles and approved test-command profiles
+- [ ] Adversarial guest-escape, egress, disk exhaustion and resource-exhaustion tests
 
 ## Phase 5 — Production readiness
-- [ ] Langfuse traces and feedback
-- [ ] Offline benchmark and regression evaluation
-- [ ] Metrics, alerting, quotas and cost attribution
-- [ ] Load, failure-injection and security tests
-- [ ] Managed deployment and recovery procedures
+- [x] GitHub App short-lived installation-token provider with per-repository scopes
+- [x] OAuth authorization-code flow with PKCE and signed API session cookies
+- [x] GitHub webhook HMAC verification and delivery idempotency
+- [x] PR lifecycle, review and check-state capture
+- [x] Repository roles (viewer/developer/maintainer/owner) and API authorization hooks
+- [x] Redis fixed-window rate limiting
+- [x] Langfuse callback integration and token/cost estimate collection
+- [x] Agent metrics endpoint for patch/test success, repair count, usage and estimated cost
+- [ ] Configure real GitHub App/OAuth credentials, permissions, installation and webhook subscriptions
+- [ ] Enforce tenant-level retention, quotas and membership lifecycle
+- [ ] Add budget enforcement, alerting, dashboards and operational SLOs
+- [ ] Add load, failover, backup/restore and security tests against deployed services
+- [ ] Move task generation/execution to an idempotent durable worker queue
+- [ ] Production deployment hardening, secret management and incident/recovery runbooks
 
 ## Definition of done
-A demo task starts from a pinned repository commit, produces a valid patch, passes sandboxed tests, requires human approval and creates a draft PR only after that approval. Persist the result in a reproducible evaluation run.
+A demo task starts from a pinned repository commit, produces a validated AI-reviewed patch, requires human approval, passes an isolated project test profile, and creates a draft PR only after a separate explicit publish action. Persist approvals, traces, logs, artifacts and evaluation outcomes so the run can be reproduced.

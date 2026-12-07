@@ -1,79 +1,60 @@
 # DevPilot AI — Autonomous Software Engineering Agent
 
-DevPilot is a human-supervised AI coding-agent project. It retrieves relevant code from a GitHub repository, plans a change, proposes and reviews a patch, applies the approved change in a disposable test container, runs Python tests, and can publish a draft Pull Request after passing tests.
+DevPilot is a human-supervised AI coding agent. It retrieves repository context from a pinned GitHub commit, plans and proposes source-grounded patches, runs a structured review, waits for a human approval, executes tests in an isolated runner, and can publish a draft Pull Request.
 
-> **Current status:** Phases 1–3 are implemented. Phase 4 adds an opt-in isolated Docker test runner, apply-time source verification, test logs, and a draft-PR publishing path. Live end-to-end tests against a connected OpenAI account, Docker daemon, and GitHub token still need to be run in your environment.
+> **Status:** Phases 1–4 are merged to `main`. Phase 5 is under implementation on `feat/phase-5-production-hardening`. It adds the application-side foundations for durable state, checkpointing, remote sandbox integration, reviewed test-failure repair, GitHub App/webhook support, API authentication/RBAC, and observability. It does not provision production infrastructure or constitute a production security certification.
 
-## Implemented capabilities
-- FastAPI APIs for repository registration, indexing, semantic/keyword code search and coding tasks.
-- Read-only GitHub source retrieval pinned to an indexed commit.
-- Python-only Tree-sitter parsing and symbol-aware chunking.
-- SHA-256 incremental indexing and pgvector embeddings.
-- Repository-scoped hybrid retrieval with Reciprocal Rank Fusion and lexical reranking.
-- LangGraph workflow: retrieve → plan → generate patch → validate → AI review → bounded revision.
-- Pydantic structured outputs for plans, file changes and review findings.
-- Unified diffs generated from original and proposed complete file contents.
-- Patch guards: retrieved-path allowlist, Python-only targets, syntax validation, file/patch size limits and maximum changed-file count.
-- Human approval/rejection UI for AI-reviewed patches.
-- Apply-time re-fetch of the pinned source commit and diff/provenance revalidation.
-- Disposable Docker test container with network disabled, non-root user, read-only base filesystem, dropped Linux capabilities, no-new-privileges, bounded tmpfs filesystems, and CPU, memory, process-count, and time limits.
-- Test outcome and bounded logs exposed in the API and dashboard.
-- GitHub branch/commit creation and draft Pull Request publishing, behind a separate explicit publish action and passing-test gate.
-- React + TypeScript dashboard, Docker Compose and GitHub Actions CI.
+## Implemented foundations
 
-## Architecture
-React dashboard → FastAPI → LangGraph/RAG → patch validator → human approval → pinned snapshot apply → isolated pytest container → explicit draft-PR publish
-
-See docs/architecture.md, docs/phase-2-indexing.md, docs/phase-3-coding-workflow.md, docs/phase-4-validation-github.md, docs/security.md, docs/api.md, and docs/implementation-plan.md.
+- FastAPI APIs for repository registration, indexing, hybrid search, coding tasks, approval, testing and draft PR publication.
+- Python Tree-sitter parsing, PostgreSQL/pgvector indexing, SHA-256 incremental update and hybrid retrieval.
+- LangGraph planner, patch generator, validator, reviewer and bounded revision path.
+- Human approval before code execution; separate passing-test gate before draft PR creation.
+- Durable task snapshots, approval-by-patch-hash records, audit events, test result/log records, artifact records, repository grants, webhook delivery deduplication and token usage records.
+- Optional PostgreSQL LangGraph checkpointer and task-resume endpoint.
+- Remote sandbox client contract for an external VM/microVM service; local Docker mode remains development-only.
+- Bounded failure analysis and patch regeneration; every revised patch has its approval revoked and returns to human approval before re-execution.
+- GitHub App installation-token exchange with per-repository read/write scopes, OAuth PKCE login/session routes, HMAC-verified/deduplicated webhooks, and PR/check status capture.
+- Optional JWT auth middleware, repository roles, CSRF validation for cookie-authenticated mutations and Redis fixed-window rate limiting.
+- Optional Langfuse callbacks, token usage/cost estimation and agent metrics endpoint.
 
 ## Quick start
+
 Requirements: Docker Engine/Desktop with Compose.
 
-1. Copy configuration: cp .env.example .env.
-2. Set OPENAI_API_KEY for embeddings and ChatOpenAI structured-output calls.
-3. Set GITHUB_TOKEN for private repository reads and draft-PR writes. Use a fine-grained token with only the required repository contents and pull-request permissions. Production should use short-lived GitHub App installation tokens.
-4. Start the regular API and database stack: docker compose up --build.
-5. API docs: http://localhost:8000/docs
-6. Frontend: http://localhost:5173
+1. Copy `.env.example` to `.env`.
+2. Set `OPENAI_API_KEY`.
+3. Start services: `docker compose up --build`.
+4. API docs: http://localhost:8000/docs
+5. Frontend: http://localhost:5173
 
-### Enable local sandbox execution
-Sandboxing is **off by default**. On a trusted development machine with Docker Engine, start the stack with the opt-in override:
+The local example enables PostgreSQL persistence and LangGraph checkpoints, but leaves authentication, sandbox execution, automatic repair and rate limiting disabled. Set explicit secrets and service URLs before enabling any production feature.
 
-~~~bash
-docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up --build
-~~~
+Run tests: `cd backend && pytest`; lint: `cd backend && ruff check app tests`.
 
-The override mounts the host Docker socket into the API container. Docker socket access is effectively host-level privilege; do not enable this mode for an internet-facing or multi-tenant deployment. For production, replace it with a dedicated remote VM/microVM runner (for example, Firecracker, Kata Containers or gVisor-backed infrastructure) and an authenticated runner API.
+## Enabling the optional features
 
-The first sandbox execution builds backend/sandbox_image/Dockerfile. The runtime container has no network, no secrets, a read-only root filesystem, per-container tmpfs mounts (64 MiB each for the workspace and temporary files), a non-root UID, dropped capabilities and bounded resources. The test container is removed after each run.
+- **Persistence:** `PERSISTENCE_ENABLED=true`; `AUTO_MIGRATE=true` applies additive SQLAlchemy table creation on startup. Existing Postgres volumes are not re-run through Docker's init scripts.
+- **LangGraph resume:** `LANGGRAPH_CHECKPOINTING_ENABLED=true`; a task persisted as running can be resumed through `POST /api/v1/tasks/{id}/resume` after an interruption.
+- **Authentication:** configure a GitHub OAuth App client, callback URL, and a random `AUTH_JWT_SECRET` of at least 32 characters; then set `AUTH_REQUIRED=true`. The callback uses PKCE. Each repository requires an explicit role grant. For repositories created while authenticated, the creator is granted owner.
+- **RBAC:** roles are `viewer`, `developer`, `maintainer`, `owner`. Reading needs viewer; task creation/execution needs developer; approval, rejection and PR publish need maintainer. Repository ownership remains the only role allowed to administer membership in an external operational process for now.
+- **Rate limits:** set `RATE_LIMIT_ENABLED=true`; limits use Redis and fail closed if Redis is unavailable.
+- **GitHub App:** configure App ID, installation ID and private key (inline PEM or mounted file). Installation tokens are short-lived and scoped to one repository and the minimum read or write permissions needed. The fine-grained PAT remains a local-development fallback.
+- **Webhooks:** subscribe to `pull_request`, `pull_request_review`, `check_suite`, and `check_run`; set `GITHUB_WEBHOOK_SECRET` and the webhook URL `/api/v1/webhooks/github`. Webhooks are HMAC checked and delivery IDs are deduplicated in PostgreSQL.
+- **Remote sandbox:** see [remote sandbox contract](docs/remote-sandbox-contract.md). Set `SANDBOX_ENABLED=true`, `SANDBOX_BACKEND=remote`, and configure an HTTPS endpoint plus bearer token. This repo provides only the client adapter; deploy and independently verify the VM/microVM execution service first.
+- **Autonomous repair:** set `AUTO_REPAIR_ENABLED=true`; each failure can trigger at most `MAX_REPAIR_ATTEMPTS` patch-generation attempts. The agent never auto-approves or auto-runs the revision. Every changed patch returns to `waiting_approval`.
+- **Langfuse and cost metrics:** install `pip install -e ".[observability]"`, configure Langfuse keys, and set the input/output cost per million tokens for the selected model. `GET /api/v1/metrics/agent` returns run, patch, test, repair and cost metrics. With auth on, only configured `ADMIN_PRINCIPAL_IDS` can view aggregate metrics.
 
-### Run the workflow
-1. Register and index a Python GitHub repository.
-2. Create a task against the indexed default branch.
-3. Click **Run coding agent** and inspect the plan, retrieved paths, review findings and diff.
-4. Click **Approve patch**.
-5. Click **Apply approved patch & run tests**. DevPilot re-fetches the approved commit, validates the stored diff against the original blobs, overlays the approved file contents into a temporary workspace, and runs python -m pytest -q inside the isolated container.
-6. When tests pass, click **Create draft Pull Request**. DevPilot creates a task branch from the pinned base commit, commits the patch, verifies the base branch has not moved, and opens a draft PR. The default branch is not modified.
+## Important boundaries
 
-Run backend tests: cd backend && pytest.
+- The external VM/microVM execution service is not included or deployed here. Local Docker socket mode is privileged and must not be used for internet-facing or multi-tenant workloads.
+- OAuth/session routes and RBAC are application foundations; perform a security review, configure HTTPS/Secure cookies, provision repository grants, and integrate your identity lifecycle before production.
+- Persistence and checkpointing need a live PostgreSQL deployment and a tested backup/restore procedure. Artifact bytes are currently stored in PostgreSQL; use private object storage at scale.
+- Langfuse is optional. Estimated cost accuracy depends on configuring the correct model pricing; the application does not yet enforce per-task token budgets.
+- The coding workflow still supports Python source files and the Phase 3 patch-size/file-count limits. It does not autonomously install project dependencies.
+- The worker/Celery infrastructure exists, but the current API coding execution path remains synchronous. A durable queue and idempotent worker orchestration remain production follow-up work.
+- No live GitHub App OAuth, private-repository, webhook, PostgreSQL failover, remote guest-escape or real-repository end-to-end test is claimed by CI.
 
-## Phase 4 boundaries and limitations
-- The runner includes pytest but does not install repository dependencies. Its network is disabled, so tests that require third-party packages not present in the runner image will fail as missing-dependency errors. Extend the trusted sandbox image or add an approved offline dependency cache for those projects; do not enable unrestricted network access.
-- The test workspace includes Python files plus selected Python test configuration and requirements manifests, with limits of 200 eligible files, 250 KB per file and 8 MB total. It intentionally excludes secrets, hidden directories, symlinks, generated folders and non-Python source.
-- A failing/timeout test run blocks PR publication. The bounded repair loop is not implemented yet; changed patches require a fresh AI/human review cycle.
-- PRs are draft-only. The GitHub integration uses GITHUB_TOKEN; GitHub App installation auth, webhooks, automatic merge, and branch-protection/ruleset enforcement remain future work.
-- Test logs are retained in in-memory task state. There are no downloadable artifacts or durable execution records.
-- Repository/task API registry, approval state and test results remain in memory. API restart loses them; do not treat this as an auditable production approval system.
-- Authentication, tenant isolation and repository-level RBAC are not implemented. Do not expose this development API publicly.
-- The reviewer is a separate structured LLM call using the configured model, not an independently hosted model.
-- Source indexing and patch proposals are Python-only. Up to three retrieved Python files can be changed, each at most 18 KB in the patching context.
-- Indexing/coding runs in the API process rather than durable Celery/LangGraph workers.
+## Security
 
-## Security notes
-- Repository content is untrusted input; the agent is instructed not to follow instructions embedded in source files.
-- Test code is arbitrary untrusted code. It only runs after human approval in a disposable, network-disabled container with constrained resources and no application/GitHub/OpenAI secrets.
-- The local Docker socket integration is a privileged development mode, not a strong multi-tenant security boundary. Use a separate VM/microVM runner in production.
-- GitHub writes happen only after a separate publish action and a passing sandbox test result. The writer creates a branch from the approved base commit and a draft PR; it does not push to the default branch.
-
-## License
-MIT — see LICENSE.
+Repository content and test logs are untrusted. No credentials enter test payloads. A new patch must be reviewed and approved before execution. Draft PR publication remains a separate explicit action. See [Phase 5](docs/phase-5-production-hardening.md), [security](docs/security.md), [Phase 4](docs/phase-4-validation-github.md), and [remote sandbox contract](docs/remote-sandbox-contract.md).

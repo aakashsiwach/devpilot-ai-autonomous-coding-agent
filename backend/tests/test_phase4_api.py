@@ -129,6 +129,7 @@ def test_publish_creates_draft_pr_only_after_tests_pass(monkeypatch):
                 pull_request_number=7,
                 branch="devpilot/task-123456789abc",
                 commit_sha="b" * 40,
+                branch_protection_state="protected",
             )
 
         def close(self):

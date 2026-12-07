@@ -8,6 +8,7 @@ class CodingState(TypedDict, total=False):
     branch: str
     indexed_commit_sha: str
     task: str
+    repair_feedback: str
     plan: dict[str, Any]
     retrieved_context: list[dict[str, Any]]
     source_files: dict[str, str]

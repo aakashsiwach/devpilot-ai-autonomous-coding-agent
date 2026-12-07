@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db_models import CodeChunkRecord, CodeFileRecord, RepositoryRecord
 from app.integrations.github_source import GitHubRepositorySource, parse_github_url
+from app.integrations.github_app import get_github_token
+from app.integrations.github_app import get_github_token
 from app.rag.chunker import CodeChunk, chunk_python_file
 from app.rag.embeddings import EmbeddingService
 from app.rag.file_policy import should_index_path
@@ -25,12 +27,14 @@ class RepositoryIndexer:
         embedder: EmbeddingService | None = None,
     ) -> None:
         self.session = session
-        self.source = source or GitHubRepositorySource(token=settings.github_token)
+        self.source = source or GitHubRepositorySource(token=get_github_token())
         self.embedder = embedder
 
     def index(self, repository_id: str, clone_url: str, branch: str = "main") -> dict:
         repo_uuid = UUID(repository_id)
         repository_name = parse_github_url(clone_url)
+        if self.source is None:
+            self.source = GitHubRepositorySource(token=get_github_token(repository_name, access="read"))
         record = self.session.get(RepositoryRecord, repo_uuid)
         if record is None:
             record = RepositoryRecord(

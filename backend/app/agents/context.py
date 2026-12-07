@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.core.config import settings
 from app.integrations.github_source import GitHubRepositorySource, parse_github_url
+from app.integrations.github_app import get_github_token
 from app.rag.file_policy import should_index_path
 from app.rag.search import search_repository
 
@@ -23,7 +24,7 @@ def load_task_context(
         raise RuntimeError("Code retrieval returned no relevant chunks for this task")
 
     repository_name = parse_github_url(clone_url)
-    source = GitHubRepositorySource(token=settings.github_token)
+    source = GitHubRepositorySource(token=get_github_token(repository_name, access="read"))
     try:
         snapshot = source.get_snapshot(repository_name, branch)
         if snapshot.commit_sha != indexed_commit_sha:

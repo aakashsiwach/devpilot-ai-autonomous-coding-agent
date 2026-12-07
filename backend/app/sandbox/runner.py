@@ -8,7 +8,7 @@ from __future__ import annotations
 import io
 import tarfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +23,7 @@ class SandboxTestResult:
     stderr: str
     timed_out: bool = False
     duration_seconds: float = 0.0
+    artifacts: list[dict] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:

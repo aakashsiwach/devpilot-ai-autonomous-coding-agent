@@ -1,81 +1,57 @@
 # API reference (v1)
 
-Interactive OpenAPI docs are available at /docs while the backend is running.
+Interactive OpenAPI docs are available at `/docs` while the backend is running.
+
+## Core resources
 
 | Method | Path | Description |
 |---|---|---|
-| GET | /api/v1/health | Service health and sandbox-enabled flag |
-| POST | /api/v1/repositories | Register a GitHub HTTPS repository URL |
-| POST | /api/v1/repositories/{id}/index | Start background indexing |
-| GET | /api/v1/repositories/{id}/index | Read indexing status, commit and file/chunk counts |
-| GET | /api/v1/repositories/{id}/structure | List indexed source files |
-| POST | /api/v1/repositories/{id}/search | Hybrid semantic + lexical code search |
-| POST | /api/v1/tasks | Create a coding task |
-| GET | /api/v1/tasks/{id} | Task and workflow status |
-| GET | /api/v1/tasks/{id}/plan | Task plan |
-| GET | /api/v1/tasks/{id}/diff | Diff, patch, review, approval, test and PR metadata |
-| GET | /api/v1/tasks/{id}/events | Server-Sent Events |
-| POST | /api/v1/tasks/{id}/run | Retrieve, plan, draft, validate and AI-review a patch |
-| POST | /api/v1/tasks/{id}/approve | Record explicit human approval |
-| POST | /api/v1/tasks/{id}/execute | Re-validate pinned source and run tests in isolated Docker |
-| POST | /api/v1/tasks/{id}/publish | Create a branch, commit and draft PR after tests pass |
-| POST | /api/v1/tasks/{id}/reject | Reject the proposed patch |
+| GET | `/api/v1/health` | Health plus persistence, checkpoint, auth and sandbox config flags |
+| POST | `/api/v1/repositories` | Register a GitHub HTTPS repository |
+| POST | `/api/v1/repositories/{id}/index` | Queue source indexing |
+| GET | `/api/v1/repositories/{id}/index` | Index status and indexed commit |
+| GET | `/api/v1/repositories/{id}/structure` | Indexed file list |
+| POST | `/api/v1/repositories/{id}/search` | Hybrid semantic + lexical search |
+| POST | `/api/v1/tasks` | Create a coding task; supports `auto_test` and `auto_repair` |
+| GET | `/api/v1/tasks/{id}` | Task status and state |
+| GET | `/api/v1/tasks/{id}/plan` | Task plan |
+| GET | `/api/v1/tasks/{id}/diff` | Diff, AI review, approval, execution, artifact and PR status |
+| GET | `/api/v1/tasks/{id}/events` | Server-Sent Events |
+| POST | `/api/v1/tasks/{id}/run` | Generate and review a patch |
+| POST | `/api/v1/tasks/{id}/approve` | Explicit human approval for the current patch |
+| POST | `/api/v1/tasks/{id}/reject` | Reject the current proposed patch |
+| POST | `/api/v1/tasks/{id}/execute` | Revalidate and execute the human-approved patch |
+| POST | `/api/v1/tasks/{id}/resume` | Resume an interrupted durable LangGraph workflow |
+| POST | `/api/v1/tasks/{id}/publish` | Create a draft PR after a passing test result |
+| GET | `/api/v1/tasks/{id}/artifacts` | List task execution artifacts |
+| GET | `/api/v1/tasks/{id}/artifacts/{artifact_id}` | Download a task-scoped artifact |
+| GET | `/api/v1/metrics/agent` | Aggregate patch/test/repair/token/cost metrics |
 
-## Run coding agent
-POST /api/v1/tasks/{task_id}/run
+## Authentication and integration routes
 
-Preconditions:
-- Repository is indexed and the repository HEAD still matches the indexed commit SHA.
-- The selected task branch is the indexed default branch.
-- OpenAI embedding and chat credentials are configured.
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/auth/github/start` | Start GitHub OAuth authorization-code + PKCE |
+| GET | `/api/v1/auth/github/callback` | Exchange authorization code and issue signed session cookie |
+| GET | `/api/v1/auth/me` | Return current session identity |
+| POST | `/api/v1/auth/logout` | Clear browser session cookie |
+| POST | `/api/v1/webhooks/github` | Receive HMAC-verified GitHub webhooks |
 
-The workflow retrieves repository context, creates a structured plan, proposes changes to up to three complete retrieved Python files (each at most 18 KB), generates a unified diff, validates it, and invokes a separate AI reviewer. At most two revisions are attempted. A successful proposal enters waiting_approval.
+When `AUTH_REQUIRED=true`, API routes require a bearer token or session cookie. Cookie-authenticated mutations also require `X-DevPilot-CSRF` to match the non-HttpOnly `devpilot_csrf` cookie. Roles are `viewer`, `developer`, `maintainer` and `owner`. Repository grants are stored in PostgreSQL. Configure HTTPS and `AUTH_COOKIE_SECURE=true` outside local development.
 
-## Approve patch
-~~~json
-POST /api/v1/tasks/{task_id}/approve
+## Coding workflow
 
-{"comment":"Reviewed the diff and approve the proposal"}
-~~~
+1. Register and index a repository. Coding tasks are pinned to the indexed default-branch commit.
+2. Create a task and call `POST /run`. Retrieval, planning, patch generation, validation and AI review happen before any human action.
+3. Review the diff and call `POST /approve`.
+4. Call `POST /execute`. It reconstructs and checks the patch against the pinned source commit, then runs tests in the selected sandbox.
+5. If the tests fail and automatic repair is enabled, the agent can produce another validated/AI-reviewed patch. The old approval is revoked and the task returns to `waiting_approval`. Do not call execute until a human approves that revision.
+6. If tests pass, call `POST /publish` to create a task branch and draft PR. It does not merge the PR or write to the default branch.
 
-This records an approval timestamp and comment in the in-memory task record. It does not yet execute code or create GitHub commits.
+## Persistence and resume
 
-## Execute approved patch
-POST /api/v1/tasks/{task_id}/execute
+Set `PERSISTENCE_ENABLED=true` and run `python -m app.db_migrate` (or use `AUTO_MIGRATE=true` for local development). Task snapshots, approval hashes, audit events, test logs/results, token usage and artifacts are persisted to PostgreSQL. LangGraph checkpointing is independently enabled with `LANGGRAPH_CHECKPOINTING_ENABLED=true`; PostgresSaver creates its checkpoint tables on first use. After a process interruption, a task whose last persisted state is `running` can be resumed with `POST /resume`.
 
-Requirements:
-- Task status is approved, with a valid human approval timestamp and AI-reviewed patch.
-- auto_test=true.
-- SANDBOX_ENABLED=true and the API has access to a local Docker daemon.
-- The current default branch is still at the exact approved base commit.
+## Sandbox
 
-The server re-fetches the repository tree, reconstructs original changed files, validates the patch again and checks that the rebuilt diff exactly matches the approved diff. It packages Python files and selected test configuration into a bounded disposable workspace and runs python -m pytest -q.
-
-Workspace limits: 200 eligible files, 250 KB per file and 8 MB total. The sandbox has no network and no repository dependency installation. The result includes exit code, timeout, duration and bounded logs. Non-zero exit, no tests collected, missing dependencies and timeout all block publishing.
-
-Enable local Docker mode on a trusted development host:
-~~~bash
-docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up --build
-~~~
-
-## Publish tested patch
-POST /api/v1/tasks/{task_id}/publish
-
-Requires human approval and a successful sandbox result. GitHub token permissions must allow contents writes and Pull Request creation. The adapter:
-1. Confirms the base branch still points to the approved commit.
-2. Creates blobs, a Git tree and a commit with the approved commit as parent.
-3. Creates a task-specific branch.
-4. Opens a draft Pull Request against the selected base branch.
-
-The default branch is never directly updated. The endpoint does not merge the Pull Request.
-
-## Task lifecycle
-queued → running → waiting_approval → approved → testing → completed
-
-A failed model, validation or sandbox execution moves the task to failed. Human rejection moves it to rejected. A transient publishing state is used while GitHub creates the branch and draft PR.
-
-## Limitations
-- Repository/task/approval/test state is in-memory and is lost on API restart.
-- The Docker socket is a privileged host capability; use the local runner only on a trusted development host.
-- The sandbox includes pytest only and cannot install project dependencies without network.
-- No automated test repair, downloadable artifacts, GitHub App auth, webhook validation, API auth/RBAC, or durable audit/checkpoints.
+The local Docker sandbox remains a development mode. Set `SANDBOX_BACKEND=remote` and configure an HTTPS endpoint and bearer token to use the remote runner adapter. The remote executor itself must be deployed separately. See [remote sandbox contract](remote-sandbox-contract.md).

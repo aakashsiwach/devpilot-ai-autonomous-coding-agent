@@ -23,6 +23,10 @@ class FakeClient:
 
     def request(self, method, path, **kwargs):
         self.calls.append((method, path, kwargs))
+        if method == "GET" and path.endswith("/repos/example/project"):
+            return FakeResponse({"permissions": {"push": True}})
+        if method == "GET" and path.endswith("/branches/main/protection"):
+            return FakeResponse({"required_status_checks": {}}, status_code=404)
         if method == "GET" and path.endswith("/commits/main"):
             return FakeResponse({"sha": "b" * 40 if self.moved else BASE})
         if method == "GET" and path.endswith(f"/git/commits/{BASE}"):
@@ -72,6 +76,7 @@ def test_publisher_creates_task_branch_commit_and_draft_pr():
     assert result.pull_request_number == 42
     assert result.pull_request_url.endswith("/pull/42")
     assert result.branch == "devpilot/task-12345678abcd"
+    assert result.branch_protection_state == "not_detected"
     assert any(call[0] == "POST" and call[1].endswith("/git/refs") for call in client.calls)
     pr_call = next(call for call in client.calls if call[0] == "POST" and call[1].endswith("/pulls"))
     assert pr_call[2]["json"]["draft"] is True
