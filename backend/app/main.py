@@ -13,6 +13,8 @@ from app.agents.graph import run_task_graph
 from app.core.config import settings
 from app.db import get_session
 from app.db_models import CodeFileRecord
+from app.integrations.github import GitHubService
+from app.integrations.github_source import GitHubRepositorySource, parse_github_url
 from app.models import (
     ApprovalRequest,
     CodeSearchRequest,
@@ -21,14 +23,17 @@ from app.models import (
     Task,
     TaskCreate,
     TaskStatus,
+    utcnow,
 )
 from app.rag.index_tasks import run_repository_index
 from app.rag.search import search_repository
+from app.sandbox.runner import SandboxRunner
+from app.sandbox.workspace import build_task_workspace
 from app.store import repositories, tasks
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.2.0",
+    version="0.3.0",
     description="Human-supervised AI coding agent API",
 )
 app.add_middleware(
@@ -41,8 +46,12 @@ app.add_middleware(
 
 
 @app.get("/api/v1/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "devpilot-api"}
+def health() -> dict[str, str | bool]:
+    return {
+        "status": "ok",
+        "service": "devpilot-api",
+        "sandbox_enabled": settings.sandbox_enabled,
+    }
 
 
 @app.post("/api/v1/repositories", response_model=Repository, status_code=201)
@@ -190,9 +199,17 @@ def get_diff(task_id: str) -> dict:
         "patch_files": task.patch_files,
         "review": task.review,
         "review_approved": task.review_approved,
+        "approval_comment": task.approval_comment,
+        "approved_at": task.approved_at,
         "revision_count": task.revision_count,
         "retrieved_paths": task.retrieved_paths,
         "errors": task.errors,
+        "test_result": task.test_result,
+        "pull_request_url": task.pull_request_url,
+        "pull_request_number": task.pull_request_number,
+        "pull_request_branch": task.pull_request_branch,
+        "pull_request_commit_sha": task.pull_request_commit_sha,
+        "publish_error": task.publish_error,
     }
 
 
@@ -209,7 +226,7 @@ async def task_events(task_id: str) -> StreamingResponse:
                 break
             while last < len(current.events):
                 event = current.events[last]
-                yield f"event: agent_status\ndata: {json.dumps(event)}\n\n"
+                yield f"event: agent_status\ndata: {json.dumps(event, default=str)}\n\n"
                 last += 1
             if current.status in {
                 TaskStatus.APPROVED,
@@ -317,17 +334,202 @@ def approve_task(task_id: str, payload: ApprovalRequest) -> dict[str, str]:
             status_code=409,
             detail="Task has no validated, AI-reviewed patch awaiting approval",
         )
+    task.approval_comment = payload.comment or "Approved by user"
+    task.approved_at = utcnow()
     task.events.append({
         "step": "human_approval",
         "status": "approved",
-        "message": payload.comment or "Approved by user",
+        "message": task.approval_comment,
     })
     task.status = TaskStatus.APPROVED
+    task.updated_at = utcnow()
     return {
         "task_id": task_id,
         "status": "approved",
-        "note": "Patch approved for a later apply workflow. No files were written and no code was executed.",
+        "note": "Patch approved. The next step applies it only inside a disposable, network-disabled test container.",
     }
+
+
+@app.post("/api/v1/tasks/{task_id}/execute")
+def execute_approved_task(task_id: str) -> dict:
+    task = tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if (
+        task.status != TaskStatus.APPROVED
+        or task.approved_at is None
+        or not task.review_approved
+        or not task.diff.strip()
+        or not task.patch_files
+    ):
+        raise HTTPException(status_code=409, detail="Only a human-approved, AI-reviewed patch can be executed")
+    if not task.auto_test:
+        raise HTTPException(status_code=409, detail="Sandbox test execution is disabled for this task")
+    if not settings.sandbox_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Sandbox is disabled. Configure the Docker sandbox override and set SANDBOX_ENABLED=true.",
+        )
+    repository = repositories.get(task.repository_id)
+    if repository is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if not task.base_commit_sha:
+        raise HTTPException(status_code=409, detail="Task has no pinned base commit")
+
+    task.status = TaskStatus.TESTING
+    task.updated_at = utcnow()
+    task.events.append({
+        "step": "sandbox",
+        "status": "started",
+        "message": "Rebuilding the approved commit snapshot and running Python tests in an isolated container",
+    })
+    try:
+        source = GitHubRepositorySource(token=settings.github_token)
+        try:
+            workspace = build_task_workspace(
+                repository_url=repository.clone_url,
+                branch=task.base_branch,
+                base_commit_sha=task.base_commit_sha,
+                retrieved_paths=task.retrieved_paths,
+                diff=task.diff,
+                patch_files=task.patch_files,
+                source=source,
+            )
+        finally:
+            source.close()
+        test_result = SandboxRunner().run_tests(workspace)
+        task.test_result = test_result.as_dict()
+        task.updated_at = utcnow()
+        if test_result.passed:
+            task.status = TaskStatus.COMPLETED
+            task.events.append({
+                "step": "sandbox",
+                "status": "passed",
+                "message": f"Sandbox tests passed in {test_result.duration_seconds:.2f}s",
+                "test_result": task.test_result,
+            })
+        else:
+            task.status = TaskStatus.FAILED
+            task.errors.append(
+                f"Sandbox tests failed (exit code {test_result.exit_code}; timed_out={test_result.timed_out})"
+            )
+            task.events.append({
+                "step": "sandbox",
+                "status": "failed",
+                "message": "The sandbox tests did not pass. No GitHub branch or Pull Request was created.",
+                "test_result": task.test_result,
+            })
+    except Exception as exc:
+        task.status = TaskStatus.FAILED
+        task.errors.append(f"Sandbox execution failed: {str(exc)[:1200]}")
+        task.updated_at = utcnow()
+        task.events.append({
+            "step": "sandbox",
+            "status": "failed",
+            "message": "Sandbox execution failed. No GitHub write was attempted.",
+            "errors": task.errors,
+        })
+
+    return {
+        "task_id": task_id,
+        "status": task.status,
+        "test_result": task.test_result,
+        "errors": task.errors,
+        "pull_request_url": task.pull_request_url,
+    }
+
+
+@app.post("/api/v1/tasks/{task_id}/publish")
+def publish_tested_task(task_id: str) -> dict:
+    task = tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if (
+        task.status != TaskStatus.COMPLETED
+        or task.approved_at is None
+        or not task.review_approved
+        or not task.test_result.get("passed")
+    ):
+        raise HTTPException(status_code=409, detail="Only an approved patch with passing sandbox tests can be published")
+    if task.pull_request_url:
+        return {
+            "task_id": task_id,
+            "status": "completed",
+            "pull_request_url": task.pull_request_url,
+            "branch": task.pull_request_branch,
+        }
+
+    repository = repositories.get(task.repository_id)
+    if repository is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    try:
+        repository_name = parse_github_url(repository.clone_url)
+        changes = {item["path"]: item["content"] for item in task.patch_files}
+        plan_steps = task.plan.get("steps", [])
+        plan_lines = "\n".join(f"- {step}" for step in plan_steps)
+        body = (
+            "## DevPilot change summary\n\n"
+            f"{task.plan.get('objective', task.description)}\n\n"
+            f"{plan_lines}\n\n"
+            "## Validation\n\n"
+            "- Human approval recorded before execution\n"
+            "- Patch provenance revalidated against the pinned base commit\n"
+            "- Python tests passed in a disposable container with network disabled\n\n"
+            f"Base commit: {task.base_commit_sha}\n\n"
+            "This is a draft Pull Request for final maintainer review."
+        )
+        task.status = TaskStatus.PUBLISHING
+        task.publish_error = None
+        task.events.append({
+            "step": "github_publish",
+            "status": "started",
+            "message": "Creating a task branch and draft Pull Request from the tested commit",
+        })
+        writer = GitHubService(token=settings.github_token)
+        try:
+            result = writer.publish_changes(
+                repository=repository_name,
+                base_branch=task.base_branch,
+                base_commit_sha=task.base_commit_sha or "",
+                task_id=task.id,
+                title=f"DevPilot: {task.description[:180]}",
+                body=body,
+                changes=changes,
+            )
+        finally:
+            writer.close()
+        task.pull_request_url = result.pull_request_url
+        task.pull_request_number = result.pull_request_number
+        task.pull_request_branch = result.branch
+        task.pull_request_commit_sha = result.commit_sha
+        task.status = TaskStatus.COMPLETED
+        task.updated_at = utcnow()
+        task.events.append({
+            "step": "github_publish",
+            "status": "completed",
+            "message": f"Draft Pull Request #{result.pull_request_number} created",
+            "pull_request_url": result.pull_request_url,
+        })
+        return {
+            "task_id": task_id,
+            "status": "completed",
+            "pull_request_url": result.pull_request_url,
+            "pull_request_number": result.pull_request_number,
+            "branch": result.branch,
+            "commit_sha": result.commit_sha,
+        }
+    except Exception as exc:
+        task.status = TaskStatus.COMPLETED
+        task.publish_error = str(exc)[:1200]
+        task.updated_at = utcnow()
+        task.events.append({
+            "step": "github_publish",
+            "status": "failed",
+            "message": "Tests remain passed, but publishing the draft Pull Request failed.",
+            "errors": [task.publish_error],
+        })
+        raise HTTPException(status_code=502, detail=task.publish_error) from exc
+
 
 @app.post("/api/v1/tasks/{task_id}/reject")
 def reject_task(task_id: str, payload: ApprovalRequest) -> dict[str, str]:
@@ -342,4 +544,5 @@ def reject_task(task_id: str, payload: ApprovalRequest) -> dict[str, str]:
         "status": "rejected",
         "message": payload.comment or "Rejected by user",
     })
+    task.updated_at = utcnow()
     return {"task_id": task_id, "status": "rejected"}

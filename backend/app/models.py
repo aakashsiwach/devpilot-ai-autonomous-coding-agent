@@ -18,6 +18,7 @@ class TaskStatus(StrEnum):
     WAITING_APPROVAL = "waiting_approval"
     APPROVED = "approved"
     TESTING = "testing"
+    PUBLISHING = "publishing"
     COMPLETED = "completed"
     FAILED = "failed"
     REJECTED = "rejected"
@@ -76,9 +77,17 @@ class Task(BaseModel):
     patch_files: list[dict[str, str]] = Field(default_factory=list)
     review: dict[str, Any] = Field(default_factory=dict)
     review_approved: bool = False
+    approval_comment: str | None = None
+    approved_at: datetime | None = None
     revision_count: int = 0
     retrieved_paths: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+    test_result: dict[str, Any] = Field(default_factory=dict)
+    pull_request_url: str | None = None
+    pull_request_number: int | None = None
+    pull_request_branch: str | None = None
+    pull_request_commit_sha: str | None = None
+    publish_error: str | None = None
     events: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

@@ -1,0 +1,9 @@
+# Opt-in local execution mode. Docker socket access is host-level privilege.
+# Use only on a trusted development machine; production should use a dedicated
+# remote VM/microVM sandbox service instead of mounting the host Docker socket.
+services:
+  api:
+    environment:
+      SANDBOX_ENABLED: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

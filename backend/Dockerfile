@@ -8,6 +8,7 @@ WORKDIR /app
 RUN useradd --create-home --uid 10001 appuser
 COPY pyproject.toml .
 COPY app ./app
+COPY sandbox_image ./sandbox_image
 RUN pip install --no-cache-dir .
 USER appuser
 EXPOSE 8000

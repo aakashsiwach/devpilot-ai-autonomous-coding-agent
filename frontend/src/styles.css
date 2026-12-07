@@ -36,3 +36,13 @@ footer{display:flex;justify-content:space-between;gap:15px;color:#566578;font-si
 .detail-summary,.detail-paths{font-size:11px;color:#b9c6d5;line-height:1.6;overflow-wrap:anywhere}
 .finding{border-left:2px solid #d6a64d;padding-left:9px;color:#c7b9a0;font-size:11px;line-height:1.5}
 .diff-view{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#070b10;border:1px solid #253342;border-radius:7px;padding:12px;color:#c7d4e2;font:10px/1.55 'DM Mono'}
+
+
+.pr-link{display:inline-flex;align-items:center;color:#b8f36b;font-size:11px;font-weight:700;text-decoration:none;padding:8px 11px;border:1px solid #536d3d;border-radius:7px}
+.pr-link:hover{text-decoration:underline}
+.test-result{margin:12px 0;border:1px solid #344455;border-radius:8px;padding:11px;background:#0e1822}
+.test-result>b,.test-result>small{display:block}
+.test-result>b{font:600 11px 'DM Mono';color:#b8f36b}
+.test-result>small{font-size:10px;color:#8798ab;margin-top:6px}
+.test-result pre{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#070b10;border-radius:6px;padding:10px;color:#c7d4e2;font:10px/1.55 'DM Mono'}
+.task-detail a{color:#b8f36b;overflow-wrap:anywhere}
