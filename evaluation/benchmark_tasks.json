@@ -1,0 +1,5 @@
+[
+  {"id":"jwt-expiry-001","language":"python","category":"bug_fix","issue":"Reject expired JWTs and add regression tests.","expected_checks":["expired token rejected","valid token accepted","tests pass"]},
+  {"id":"null-input-002","language":"python","category":"bug_fix","issue":"Handle null input in profile normalization.","expected_checks":["null handled explicitly","existing behavior preserved","tests pass"]},
+  {"id":"pagination-003","language":"python","category":"feature","issue":"Add a bounded page size and reject negative page numbers.","expected_checks":["page size capped","negative page rejected","boundary tests pass"]}
+]
