@@ -2,7 +2,7 @@
 
 DevPilot is a human-supervised coding-agent project. Its intended workflow is to understand a repository, investigate an issue, draft a change, validate it, and prepare a reviewable Pull Request.
 
-> **Current status:** Phase 2 repository indexing foundation is implemented. GitHub read-only source discovery, Python file filtering, Tree-sitter chunking, incremental checksum-based indexing, OpenAI embedding adapter, pgvector storage, hybrid retrieval and a code-search API are included. Live LLM patch generation, persistent API repository/task state, sandbox execution and GitHub write operations are not yet implemented.
+> **Current status:** Phase 2 repository indexing foundation is implemented. GitHub read-only source discovery, Python file filtering, Tree-sitter chunking, incremental checksum-based indexing, OpenAI embedding adapter, pgvector storage, hybrid retrieval and a code-search API are included. Live LLM patch generation, persistent API repository/task state, hardened sandbox execution and GitHub write operations are not yet implemented.
 
 ## Implemented capabilities
 - FastAPI API for repository registration, indexing status, source tree, hybrid code search and coding task scaffolding.
