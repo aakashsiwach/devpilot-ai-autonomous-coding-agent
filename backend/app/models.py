@@ -47,10 +47,14 @@ class Task(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     repository_id: str
     description: str
+    base_branch: str = "main"
+    auto_test: bool = True
+    create_pr: bool = False
     status: TaskStatus = TaskStatus.QUEUED
     plan: list[str] = Field(default_factory=list)
     diff: str = ""
     review: str = ""
+    errors: list[str] = Field(default_factory=list)
     events: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
