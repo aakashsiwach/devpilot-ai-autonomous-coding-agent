@@ -99,7 +99,7 @@ class RepositoryIndexer:
                     skipped_invalid_files += 1
                     self._remove_existing_file(existing.get(item.path))
                     continue
-                if "\\x00" in source_text:
+                if "\x00" in source_text:
                     skipped_invalid_files += 1
                     self._remove_existing_file(existing.get(item.path))
                     continue
