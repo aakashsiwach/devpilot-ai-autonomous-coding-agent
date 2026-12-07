@@ -64,3 +64,34 @@ def test_repository_index_status_and_search_gate():
         json={"query": "JWT validation", "limit": 5},
     )
     assert search.status_code == 409
+
+def test_task_cannot_run_until_repository_is_indexed():
+    client = TestClient(app)
+    repository = client.post("/api/v1/repositories", json={
+        "name": "sample",
+        "clone_url": "https://github.com/example/sample",
+    }).json()
+    task = client.post("/api/v1/tasks", json={
+        "repository_id": repository["id"],
+        "description": "Fix expired token validation in authentication middleware",
+    }).json()
+
+    response = client.post(f"/api/v1/tasks/{task['id']}/run")
+    assert response.status_code == 409
+
+
+def test_task_approval_requires_validated_ai_review():
+    client = TestClient(app)
+    repository = client.post("/api/v1/repositories", json={
+        "name": "sample",
+        "clone_url": "https://github.com/example/sample",
+    }).json()
+    task = client.post("/api/v1/tasks", json={
+        "repository_id": repository["id"],
+        "description": "Fix expired token validation in authentication middleware",
+    }).json()
+
+    stored = tasks[task["id"]]
+    stored.status = "waiting_approval"
+    response = client.post(f"/api/v1/tasks/{task['id']}/approve", json={"comment": "Looks good"})
+    assert response.status_code == 409
