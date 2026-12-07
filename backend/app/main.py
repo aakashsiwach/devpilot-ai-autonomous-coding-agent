@@ -152,7 +152,7 @@ def create_task(payload: TaskCreate) -> Task:
     task = Task(
         repository_id=payload.repository_id,
         description=payload.description,
-        base_branch=payload.base_branch,
+        base_branch=payload.base_branch or repositories[payload.repository_id].default_branch,
         auto_test=payload.auto_test,
         create_pr=payload.create_pr,
     )
@@ -178,11 +178,22 @@ def get_plan(task_id: str) -> dict:
 
 
 @app.get("/api/v1/tasks/{task_id}/diff")
-def get_diff(task_id: str) -> dict[str, str | list[str]]:
+def get_diff(task_id: str) -> dict:
     task = tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    return {"task_id": task_id, "diff": task.diff, "review": task.review, "errors": task.errors}
+    return {
+        "task_id": task_id,
+        "base_commit_sha": task.base_commit_sha,
+        "plan": task.plan,
+        "diff": task.diff,
+        "patch_files": task.patch_files,
+        "review": task.review,
+        "review_approved": task.review_approved,
+        "revision_count": task.revision_count,
+        "retrieved_paths": task.retrieved_paths,
+        "errors": task.errors,
+    }
 
 
 @app.get("/api/v1/tasks/{task_id}/events")
@@ -214,31 +225,76 @@ def run_task(task_id: str) -> dict:
         raise HTTPException(status_code=404, detail="Task not found")
     if task.status != TaskStatus.QUEUED:
         raise HTTPException(status_code=409, detail="Task is not queued")
+
+    repository = repositories.get(task.repository_id)
+    if repository is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if repository.index_status != "indexed" or not repository.indexed_commit_sha:
+        raise HTTPException(
+            status_code=409,
+            detail="Index this repository successfully before running the coding agent",
+        )
+    if task.base_branch != repository.default_branch:
+        raise HTTPException(
+            status_code=409,
+            detail="This MVP only runs tasks on the repository's indexed default branch",
+        )
+
     task.status = TaskStatus.RUNNING
-    result = run_task_graph(task.description)
-    task.plan = result.get("plan", [])
+    task.base_commit_sha = repository.indexed_commit_sha
+    task.events.append({
+        "step": "workflow",
+        "status": "started",
+        "message": "Starting repository-grounded coding workflow",
+    })
+    result = run_task_graph(
+        task=task.description,
+        repository_id=repository.id,
+        clone_url=repository.clone_url,
+        branch=task.base_branch,
+        indexed_commit_sha=repository.indexed_commit_sha,
+        task_id=task.id,
+    )
+    task.plan = result.get("plan", {})
     task.diff = result.get("diff", "")
-    task.review = result.get("review", "")
+    task.patch_files = result.get("changes", [])
+    task.review = result.get("review", {})
+    task.review_approved = bool(result.get("review_approved"))
+    task.revision_count = int(result.get("revision_count", 0))
+    task.retrieved_paths = result.get("retrieved_paths", [])
     task.errors = result.get("errors", [])
-    if not task.diff.strip() or task.errors:
+
+    if task.errors or not task.diff.strip() or not task.review_approved:
         task.status = TaskStatus.FAILED
         task.events.append({
-            "step": "plan_and_patch",
+            "step": "workflow",
             "status": "failed",
-            "message": (
-                "No valid patch was generated. Repository retrieval and "
-                "model-backed patch generation are not configured yet."
-            ),
+            "message": "No patch passed validation and AI review; no approval or write action is available.",
             "errors": task.errors,
+            "review": task.review,
         })
-        return {"task_id": task_id, "status": task.status, "plan": task.plan, "errors": task.errors}
+        return {
+            "task_id": task_id,
+            "status": task.status,
+            "plan": task.plan,
+            "errors": task.errors,
+            "review": task.review,
+        }
+
     task.status = TaskStatus.WAITING_APPROVAL
     task.events.append({
-        "step": "plan_and_patch",
-        "status": "completed",
-        "message": "Patch draft prepared; human approval required.",
+        "step": "human_approval",
+        "status": "required",
+        "message": "Patch passed validation and AI review. Human approval is required.",
     })
-    return {"task_id": task_id, "status": task.status, "plan": task.plan}
+    return {
+        "task_id": task_id,
+        "status": task.status,
+        "plan": task.plan,
+        "review": task.review,
+        "revision_count": task.revision_count,
+        "retrieved_paths": task.retrieved_paths,
+    }
 
 
 @app.post("/api/v1/tasks/{task_id}/approve")
@@ -246,20 +302,27 @@ def approve_task(task_id: str, payload: ApprovalRequest) -> dict[str, str]:
     task = tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    if task.status != TaskStatus.WAITING_APPROVAL or not task.diff.strip():
-        raise HTTPException(status_code=409, detail="Task has no valid patch awaiting approval")
+    if (
+        task.status != TaskStatus.WAITING_APPROVAL
+        or not task.diff.strip()
+        or not task.review_approved
+        or not task.patch_files
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Task has no validated, AI-reviewed patch awaiting approval",
+        )
     task.events.append({
         "step": "human_approval",
-        "status": "completed",
+        "status": "approved",
         "message": payload.comment or "Approved by user",
     })
-    task.status = TaskStatus.TESTING
+    task.status = TaskStatus.APPROVED
     return {
         "task_id": task_id,
-        "status": "approved_for_testing",
-        "note": "Wire a hardened isolated runner before enabling execution.",
+        "status": "approved",
+        "note": "Patch approved for a later apply workflow. No files were written and no code was executed.",
     }
-
 
 @app.post("/api/v1/tasks/{task_id}/reject")
 def reject_task(task_id: str, payload: ApprovalRequest) -> dict[str, str]:
