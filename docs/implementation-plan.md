@@ -49,10 +49,12 @@
 - [x] GitHub Git-data branch/commit writer and draft-PR endpoint gated by passing tests
 - [x] Separate dashboard controls for test execution and PR publication
 - [x] External VM/microVM runner client contract with bounded workspace, logs and artifact validation
+- [x] Validate exact-version SHA-256-pinned requirements manifests and send normalized offline dependency profiles
 - [x] Database-backed execution logs and artifact metadata/download routes
 - [x] Bounded test-failure repair proposal; every revised patch resets approval and requires a new human decision
 - [ ] Deploy and independently security-test the remote VM/microVM executor
-- [ ] Add project-specific offline dependency bundles and approved test-command profiles
+- [ ] Provision trusted immutable wheelhouses per project/Python runtime and enforce binary-only offline installs in the remote executor
+- [ ] Add approved test-command profiles and integration coverage for project dependency bundles
 - [ ] Adversarial guest-escape, egress, disk exhaustion and resource-exhaustion tests
 
 ## Phase 5 — Production readiness
@@ -64,6 +66,7 @@
 - [x] Redis fixed-window rate limiting
 - [x] Langfuse callback integration and token/cost estimate collection
 - [x] Agent metrics endpoint for patch/test success, repair count, usage and estimated cost
+- [ ] Add labeled code-generation benchmark datasets, offline regression scoring and reviewer calibration
 - [ ] Configure real GitHub App/OAuth credentials, permissions, installation and webhook subscriptions
 - [ ] Enforce tenant-level retention, quotas and membership lifecycle
 - [ ] Add budget enforcement, alerting, dashboards and operational SLOs
