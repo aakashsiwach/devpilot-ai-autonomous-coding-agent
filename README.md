@@ -1,36 +1,30 @@
 # DevPilot AI — Autonomous Software Engineering Agent
 
-DevPilot is a human-supervised coding-agent starter project. Its intended workflow is to understand a repository, investigate an issue, draft a change, validate it, and prepare a reviewable Pull Request.
+DevPilot is a human-supervised coding-agent project. Its intended workflow is to understand a repository, investigate an issue, draft a change, validate it, and prepare a reviewable Pull Request.
 
-> **Current status:** Foundation scaffold. The API, LangGraph skeleton, Python parser, frontend shell, database schema, worker boundary, CI and documentation are included. Repository cloning/indexing, live LLM patch generation, persistent task state, sandbox execution and GitHub write operations still need implementation and credentials.
+> **Current status:** Phase 2 repository indexing foundation is implemented. GitHub read-only source discovery, Python file filtering, Tree-sitter chunking, incremental checksum-based indexing, OpenAI embedding adapter, pgvector storage, hybrid retrieval and a code-search API are included. Live LLM patch generation, persistent API repository/task state, sandbox execution and GitHub write operations are not yet implemented.
 
-## Included
-- FastAPI API skeleton for repositories, tasks, events, diffs and approval.
-- LangGraph state graph with planner, retrieval, patch and review nodes.
-- Tree-sitter Python symbol parser.
-- PostgreSQL + pgvector schema and retrieval interface.
-- Celery + Redis worker configuration.
-- Explicit sandbox and GitHub integration boundaries (execution/writes disabled).
-- React + TypeScript dashboard.
-- Docker Compose, GitHub Actions CI, security/architecture docs and evaluation fixtures.
+## Implemented capabilities
+- FastAPI API for repository registration, indexing status, source tree, hybrid code search and coding task scaffolding.
+- GitHub REST API reader using HTTPS GitHub repository URLs; no repository code is executed or checked out.
+- Conservative Python-only source allowlist with path traversal, secret-name, generated-folder and file-size filtering.
+- Tree-sitter symbol extraction and syntax-aware code chunking.
+- Incremental file indexing using SHA-256 checksums and the source commit SHA.
+- OpenAI embeddings with dimension validation and PostgreSQL + pgvector storage.
+- Hybrid dense-vector + PostgreSQL full-text retrieval, Reciprocal Rank Fusion and lightweight lexical reranking.
+- Celery + Redis worker boundary, React + TypeScript dashboard shell, Docker Compose, GitHub Actions CI and evaluation fixtures.
 
 ## Architecture
-`React UI → FastAPI → Celery/Redis → LangGraph → Repository index (Tree-sitter + pgvector) → Patch review → Human approval → Isolated test runner → GitHub PR adapter`
+`React UI → FastAPI → GitHub REST API → filtered Python source → Tree-sitter chunks → embeddings → PostgreSQL/pgvector → hybrid retrieval`
 
-See [architecture](docs/architecture.md), [security](docs/security.md), [API](docs/api.md), and [implementation plan](docs/implementation-plan.md).
+See [architecture](docs/architecture.md), [Phase 2 indexing guide](docs/phase-2-indexing.md), [security](docs/security.md), [API](docs/api.md), and [implementation plan](docs/implementation-plan.md).
 
 ## Quick start
 Requirements: Docker Engine/Desktop with Compose.
 
-1. Copy environment configuration:
-   ```bash
-   cp .env.example .env
-   ```
-2. Optionally set `OPENAI_API_KEY` for future model integration. The current graph does not yet call an LLM.
-3. Start services:
-   ```bash
-   docker compose up --build
-   ```
+1. Copy configuration: `cp .env.example .env`.
+2. Set `OPENAI_API_KEY` for repository embeddings. Set `GITHUB_TOKEN` for private repositories or to increase GitHub API rate limits for local development. Use short-lived GitHub App tokens in production.
+3. Start services: `docker compose up --build`.
 4. API docs: http://localhost:8000/docs
 5. Frontend: http://localhost:5173
 
@@ -44,39 +38,32 @@ pip install -e ".[dev]"
 uvicorn app.main:app --reload
 ```
 
-Run tests:
-```bash
-cd backend && pytest
-```
+Run tests: `cd backend && pytest`.
 
-## API overview
-- `GET /api/v1/health`
-- `POST /api/v1/repositories`
-- `POST /api/v1/repositories/{repository_id}/index`
-- `GET /api/v1/repositories/{repository_id}/structure`
-- `POST /api/v1/tasks`
-- `GET /api/v1/tasks/{task_id}`
-- `GET /api/v1/tasks/{task_id}/events` (SSE)
-- `GET /api/v1/tasks/{task_id}/diff`
-- `POST /api/v1/tasks/{task_id}/run`
-- `POST /api/v1/tasks/{task_id}/approve`
-- `POST /api/v1/tasks/{task_id}/reject`
+## Repository indexing
+1. Register a repository using `POST /api/v1/repositories` with a public GitHub HTTPS URL.
+2. Start indexing using `POST /api/v1/repositories/{id}/index`.
+3. Poll `GET /api/v1/repositories/{id}/index`.
+4. Search indexed code using `POST /api/v1/repositories/{id}/search`.
 
-The API currently uses an in-memory development store. The graph returns a planning outline but deliberately does not fabricate patches. As a result, tasks fail safely rather than requesting approval for an empty diff.
+Indexing currently supports Python files only, up to 500 eligible files per repository and 250 KB per file by default. Adjust limits carefully. The embedding schema uses 1536 dimensions to match `text-embedding-3-small`.
+
+The API's repository/task registry is still in-memory for the current MVP. The index rows persist in Postgres, but registered repository IDs are not yet restored into the API after a restart. Add persistent CRUD/authentication before multi-user use.
 
 ## Security notes
-- The included runner is an interface, not a hardened hostile-code sandbox; it intentionally refuses to execute code.
-- Use ephemeral isolated VMs/microVMs for untrusted code, with network egress denied by default.
-- Use short-lived, least-privilege GitHub App installation tokens.
-- Store secrets in a secret manager; never place secrets in prompts or agent state.
-- Human approval is mandatory before any write/push action.
-- Apply repository allowlists, per-user authorization, rate limits, quotas, timeouts and audit logging.
+- GitHub source retrieval is read-only and restricted to GitHub.com HTTPS URLs.
+- Source files are parsed as data; no code is executed during indexing.
+- Secrets, generated folders, files with unsafe paths and oversized files are excluded.
+- GitHub tree truncation aborts indexing rather than silently accepting an incomplete snapshot.
+- Never put tokens in prompts or commit `.env`.
+- The sandbox adapter refuses to execute code; implement and review an isolated VM/microVM before enabling untrusted tests.
+- GitHub write operations remain disabled pending GitHub App auth and explicit human approval.
 
 ## Project structure
 ```
-backend/       FastAPI, LangGraph, indexing, sandbox and tests
+backend/       FastAPI, LangGraph, GitHub source, RAG, indexing and tests
 frontend/      React + TypeScript dashboard
-evaluation/    benchmark tasks and measurement notes
+evaluation/    benchmark tasks, metrics and evaluation notes
 docs/          architecture, API, security and delivery plan
 .github/       CI workflow
 ```
