@@ -1,5 +1,5 @@
-"""Small pure-Python evaluation helpers for benchmark result aggregation."""
-from collections.abc import Iterable
+"""Evaluation helpers for task and retrieval metrics."""
+from collections.abc import Iterable, Sequence
 from statistics import mean
 
 
@@ -7,6 +7,41 @@ def rate(successes: int, total: int) -> float:
     if total < 0 or successes < 0 or successes > total:
         raise ValueError("Expected 0 <= successes <= total")
     return successes / total if total else 0.0
+
+
+def precision_at_k(retrieved: Sequence[str], relevant: set[str], k: int) -> float:
+    if k <= 0:
+        raise ValueError("k must be positive")
+    selected = list(retrieved[:k])
+    return sum(item in relevant for item in selected) / k
+
+
+def recall_at_k(retrieved: Sequence[str], relevant: set[str], k: int) -> float:
+    if k <= 0:
+        raise ValueError("k must be positive")
+    if not relevant:
+        return 0.0
+    return sum(item in relevant for item in retrieved[:k]) / len(relevant)
+
+
+def reciprocal_rank(retrieved: Sequence[str], relevant: set[str]) -> float:
+    for rank, item in enumerate(retrieved, start=1):
+        if item in relevant:
+            return 1.0 / rank
+    return 0.0
+
+
+def ndcg_at_k(retrieved: Sequence[str], relevant: set[str], k: int) -> float:
+    if k <= 0:
+        raise ValueError("k must be positive")
+    dcg = sum(
+        (1.0 / __import__("math").log2(rank + 1))
+        for rank, item in enumerate(retrieved[:k], start=1)
+        if item in relevant
+    )
+    ideal_hits = min(len(relevant), k)
+    ideal = sum(1.0 / __import__("math").log2(rank + 1) for rank in range(1, ideal_hits + 1))
+    return dcg / ideal if ideal else 0.0
 
 
 def summarize_runs(runs: Iterable[dict]) -> dict[str, float | int]:
