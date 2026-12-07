@@ -24,3 +24,15 @@ footer{display:flex;justify-content:space-between;gap:15px;color:#566578;font-si
 .commit{font:10px 'DM Mono';color:#8190a3}.error{color:#ff9c9c;font-size:11px;line-height:1.5}.search-form{border-top:1px solid #293646;padding-top:15px;margin-top:15px}
 .search-results{display:grid;gap:9px;margin-top:13px}.result{border:1px solid #293646;background:#0c131c;border-radius:8px;padding:12px;min-width:0}.result-heading{display:flex;justify-content:space-between;gap:10px;align-items:center}.result-heading b{font-size:12px;color:#b8f36b}.result-heading small,.result>small{font:9px 'DM Mono';color:#8291a4}.result pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:#080d13;border-radius:6px;padding:10px;color:#c4d0df;font:10px/1.55 'DM Mono'}.result>small{display:block}
 @media(max-width:760px){.index-summary{grid-template-columns:1fr 1fr 1fr}.index-actions{flex-wrap:wrap}}
+
+.task-card{border-top:1px solid #293646;padding:5px 0 14px}.task-card .task-row{border-top:0}
+.task-actions{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.task-actions button{border:0;border-radius:7px;padding:8px 11px;background:#b8f36b;color:#10170b;font-size:11px;font-weight:700;cursor:pointer}
+.task-actions button:disabled{opacity:.5;cursor:not-allowed}
+.task-actions .secondary{background:#263648;color:#dbe6f2}
+.task-actions .danger{background:#49252a;color:#ffc3c7}
+.task-detail{margin-top:10px;background:#0b121a;border:1px solid #293646;border-radius:9px;padding:13px}
+.detail-meta{display:flex;gap:15px;flex-wrap:wrap;color:#7e91a5;font:9px 'DM Mono'}
+.detail-summary,.detail-paths{font-size:11px;color:#b9c6d5;line-height:1.6;overflow-wrap:anywhere}
+.finding{border-left:2px solid #d6a64d;padding-left:9px;color:#c7b9a0;font-size:11px;line-height:1.5}
+.diff-view{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#070b10;border:1px solid #253342;border-radius:7px;padding:12px;color:#c7d4e2;font:10px/1.55 'DM Mono'}
