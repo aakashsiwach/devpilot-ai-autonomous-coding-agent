@@ -46,3 +46,8 @@ def test_rejects_empty_and_oversized_patches():
     diff = build_unified_diff({path: content}, {path: content + "\n# changed\n"})
     errors = validate_patch(diff, {path: content + "\n# changed\n"}, {path}, max_diff_chars=10)
     assert any("size limit" in error for error in errors)
+
+
+def test_rejects_control_characters_in_patch_paths():
+    assert not is_safe_source_path("app/bad\\x00name.py")
+    assert not is_safe_source_path("app/bad\\x1fname.py")

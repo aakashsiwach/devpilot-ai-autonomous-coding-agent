@@ -13,6 +13,8 @@ from pathlib import PurePosixPath
 def is_safe_source_path(path: str) -> bool:
     if not path or path.startswith("/") or "\\" in path:
         return False
+    if any(ord(char) < 32 or ord(char) == 127 for char in path):
+        return False
     pure = PurePosixPath(path)
     if any(part in {"", ".", ".."} for part in pure.parts):
         return False

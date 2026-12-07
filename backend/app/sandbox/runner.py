@@ -43,7 +43,7 @@ class SandboxRunner:
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
             directories: set[str] = set()
-            for path, content in files.items():
+            for path in files:
                 if not is_safe_workspace_path(path):
                     raise ValueError(f"Unsafe path in sandbox workspace: {path}")
                 pure = Path(path)
@@ -94,7 +94,6 @@ class SandboxRunner:
 
         client = docker.from_env(timeout=self.timeout_seconds + 30)
         run_id = uuid4().hex
-        volume = None
         container = None
         started = time.monotonic()
         try:
@@ -110,13 +109,11 @@ class SandboxRunner:
                     pull=False,
                 )
 
-            volume = client.volumes.create(name=f"devpilot-task-{run_id}", driver="local")
             container = client.containers.create(
                 image=settings.sandbox_image,
                 name=f"devpilot-test-{run_id}",
                 command=["python", "/opt/devpilot/entrypoint.py"],
                 detach=True,
-                volumes={volume.name: {"bind": "/workspace", "mode": "rw"}},
                 network_mode="none",
                 read_only=True,
                 cap_drop=["ALL"],
@@ -125,7 +122,10 @@ class SandboxRunner:
                 nano_cpus=int(settings.sandbox_cpus * 1_000_000_000),
                 pids_limit=settings.sandbox_pids_limit,
                 user="10001:10001",
-                tmpfs={"/tmp": "rw,noexec,nosuid,size=64m"},
+                tmpfs={
+                    "/tmp": "rw,noexec,nosuid,nodev,size=64m",
+                    "/workspace": "rw,noexec,nosuid,nodev,size=64m",
+                },
                 environment={
                     "HOME": "/tmp",
                     "PYTHONDONTWRITEBYTECODE": "1",
@@ -170,11 +170,6 @@ class SandboxRunner:
             if container is not None:
                 try:
                     container.remove(force=True)
-                except Exception:
-                    pass
-            if volume is not None:
-                try:
-                    volume.remove(force=True)
                 except Exception:
                     pass
             client.close()

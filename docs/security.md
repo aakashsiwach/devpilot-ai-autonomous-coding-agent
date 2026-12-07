@@ -10,12 +10,12 @@
 - Patch size, target file count and target file size are bounded.
 - Proposed source is parsed with Python AST; invalid syntax is rejected.
 - A separate AI reviewer call and explicit human approval precede execution.
-- Apply-time preparation fetches the approved commit, rejects symlinks and unsafe paths, re-builds the patch from original blobs and rejects a diff/provenance mismatch.
-- Sandbox execution is disabled by default. When opted in, the local runner uses a disposable Docker container with no network, no credentials, non-root UID, read-only root filesystem, dropped capabilities, no-new-privileges, task-specific volume and CPU/memory/PID/time limits.
+- Apply-time preparation fetches the approved commit, rejects symlinks, executable file targets and unsafe paths, re-builds the patch from original blobs and rejects a diff/provenance mismatch.
+- Sandbox execution is disabled by default. When opted in, the local runner uses a disposable Docker container with no network, no credentials, non-root UID, read-only root filesystem, dropped capabilities, no-new-privileges, 64 MiB tmpfs mounts and CPU/memory/PID/time limits.
 - GitHub publishing requires passing sandbox tests and a distinct explicit publish API/UI action. It creates a new task branch and a draft PR, not a default-branch commit.
 
 ## Important residual risks
-- **Docker socket:** the local API needs access to the Docker daemon to create isolated containers. Anyone who compromises the API container may gain host-level Docker control. Do not enable this configuration on an internet-facing or multi-tenant deployment. Use a remote, separately isolated VM/microVM execution service in production.
+- **Docker socket:** the local API needs access to the Docker daemon to create isolated containers. Anyone who compromises the API container may gain host-level Docker control. Do not enable this configuration on an internet-facing or multi-tenant deployment. Use a remote, separately isolated VM/microVM runner in production.
 - **Test dependency gaps:** the sandbox image contains pytest only. It does not download or install project dependencies; tests requiring unbundled libraries will fail. No network is available from the test container.
 - **Same-model reviewer:** review is a second call to the same configured model; it is not an independently hosted reviewer.
 - **In-memory state:** tasks, approvals, test logs and PR metadata are not durable. Restart loses the audit trail.

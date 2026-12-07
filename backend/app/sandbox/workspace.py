@@ -26,6 +26,8 @@ class StaleRepositoryError(RuntimeError):
 def is_safe_workspace_path(path: str) -> bool:
     if not path or path.startswith("/") or "\\" in path:
         return False
+    if any(ord(char) < 32 or ord(char) == 127 for char in path):
+        return False
     pure = PurePosixPath(path)
     if any(part in {"", ".", ".."} for part in pure.parts):
         return False
@@ -90,13 +92,13 @@ def build_task_workspace(
         tree_by_path = {item.path: item for item in snapshot.files}
         for path in changes:
             tree_item = tree_by_path.get(path)
-            if tree_item is None or tree_item.mode not in {"100644", "100755"}:
-                raise ValueError(f"Patch target is not a regular file at the approved commit: {path}")
+            if tree_item is None or tree_item.mode != "100644":
+                raise ValueError(f"Patch target is not a regular non-executable file at the approved commit: {path}")
             if path not in retrieved:
                 raise ValueError(f"Patch target was not retrieved for this task: {path}")
 
         for item in eligible:
-            if item.mode not in {"100644", "100755"}:
+            if item.mode != "100644":
                 if item.path in changes:
                     raise ValueError(f"Patch target is not a regular file: {item.path}")
                 continue
@@ -107,9 +109,9 @@ def build_task_workspace(
             raw = repository_source.read_blob(repository_name, item.sha, max_bytes=MAX_FILE_BYTES)
             try:
                 text = raw.decode("utf-8")
-            except UnicodeDecodeError:
+            except UnicodeDecodeError as exc:
                 if item.path.endswith(".py") or item.path in changes:
-                    raise ValueError(f"Python source is not valid UTF-8: {item.path}")
+                    raise ValueError(f"Python source is not valid UTF-8: {item.path}") from exc
                 continue
             if "\x00" in text:
                 if item.path.endswith(".py") or item.path in changes:

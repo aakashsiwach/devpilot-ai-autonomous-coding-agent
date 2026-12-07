@@ -394,7 +394,7 @@ export default function App() {
               <pre>{[taskDetails[task.id].test_result.stdout, taskDetails[task.id].test_result.stderr].filter(Boolean).join("\n")}</pre>}
           </div>}
           {taskDetails[task.id].publish_error && <p className="error">{taskDetails[task.id].publish_error}</p>}
-          {taskDetails[task.id].pull_request_url && <p className="detail-paths">Draft PR: <a href={taskDetails[task.id].pull_request_url} target="_blank" rel="noreferrer">{taskDetails[task.id].pull_request_url}</a></p>}
+          {taskDetails[task.id].pull_request_url && <p className="detail-paths">Draft PR: <a href={taskDetails[task.id].pull_request_url ?? undefined} target="_blank" rel="noreferrer">{taskDetails[task.id].pull_request_url}</a></p>}
           {taskDetails[task.id].errors.map((error, index) => <p className="error" key={index}>{error}</p>)}
           {taskDetails[task.id].diff && <pre className="diff-view">{taskDetails[task.id].diff}</pre>}
         </div>}

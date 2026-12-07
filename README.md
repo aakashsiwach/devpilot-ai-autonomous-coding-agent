@@ -16,7 +16,7 @@ DevPilot is a human-supervised AI coding-agent project. It retrieves relevant co
 - Patch guards: retrieved-path allowlist, Python-only targets, syntax validation, file/patch size limits and maximum changed-file count.
 - Human approval/rejection UI for AI-reviewed patches.
 - Apply-time re-fetch of the pinned source commit and diff/provenance revalidation.
-- Disposable Docker test container with network disabled, non-root user, read-only base filesystem, dropped Linux capabilities, no-new-privileges, and CPU, memory, process-count, and time limits.
+- Disposable Docker test container with network disabled, non-root user, read-only base filesystem, dropped Linux capabilities, no-new-privileges, bounded tmpfs filesystems, and CPU, memory, process-count, and time limits.
 - Test outcome and bounded logs exposed in the API and dashboard.
 - GitHub branch/commit creation and draft Pull Request publishing, behind a separate explicit publish action and passing-test gate.
 - React + TypeScript dashboard, Docker Compose and GitHub Actions CI.
@@ -45,7 +45,7 @@ docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up --build
 
 The override mounts the host Docker socket into the API container. Docker socket access is effectively host-level privilege; do not enable this mode for an internet-facing or multi-tenant deployment. For production, replace it with a dedicated remote VM/microVM runner (for example, Firecracker, Kata Containers or gVisor-backed infrastructure) and an authenticated runner API.
 
-The first sandbox execution builds backend/sandbox_image/Dockerfile. The runtime container has no network, no secrets, a read-only root filesystem, a task-specific temporary Docker volume, a non-root UID, dropped capabilities and bounded resources.
+The first sandbox execution builds backend/sandbox_image/Dockerfile. The runtime container has no network, no secrets, a read-only root filesystem, per-container tmpfs mounts (64 MiB each for the workspace and temporary files), a non-root UID, dropped capabilities and bounded resources. The test container is removed after each run.
 
 ### Run the workflow
 1. Register and index a Python GitHub repository.

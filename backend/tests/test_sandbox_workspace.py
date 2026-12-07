@@ -44,6 +44,7 @@ def test_safe_workspace_policy_excludes_secrets_and_generated_dirs():
     assert not is_safe_workspace_path(".env")
     assert not is_safe_workspace_path(".venv/lib/site.py")
     assert not is_safe_workspace_path("../outside.py")
+    assert not is_safe_workspace_path("app/bad\\x00name.py")
 
 
 def test_workspace_is_pinned_validated_and_patch_is_applied():

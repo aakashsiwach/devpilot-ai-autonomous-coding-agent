@@ -11,7 +11,7 @@
 8. **Patch validator** constructs unified diffs and checks retrieved-path allowlists, Python syntax, changed-file count and size.
 9. **Human approval** records explicit approval before any patch is applied.
 10. **Apply-time workspace builder** re-fetches the current branch tree, requires the exact approved base commit, reconstructs the original changed files and revalidates the stored diff before overlaying updates.
-11. **Sandbox runner** packages a bounded repository snapshot into a task-specific Docker volume and runs pytest in a disposable container with network disabled, non-root UID, read-only image filesystem, dropped capabilities, no-new-privileges and CPU/memory/PID/time limits.
+11. **Sandbox runner** packages a bounded repository snapshot into a temporary container tmpfs and runs pytest in a disposable container with network disabled, non-root UID, read-only image filesystem, dropped capabilities, no-new-privileges and CPU/memory/PID/time limits.
 12. **GitHub writer** creates a branch from the pinned commit, builds a Git tree/commit and creates a draft PR only after passing tests and a second explicit publish action.
 
 ## Workflow invariants
@@ -28,7 +28,7 @@
 - The generated PR is a draft and targets the indexed base branch; the default branch is never directly updated.
 
 ## Sandbox boundary
-The optional local runner uses Docker with network_mode=none, a task-specific throwaway volume, non-root UID 10001, read-only container root, dropped capabilities, no-new-privileges, tmpfs-only temporary files, bounded CPU/memory/PIDs and a wall-clock timeout. The test container receives only the repository workspace and no API, GitHub or LLM secrets.
+The optional local runner uses Docker with network_mode=none, a per-container tmpfs workspace and temporary filesystem (64 MiB each), non-root UID 10001, read-only container root, dropped capabilities, no-new-privileges, and bounded CPU/memory/PIDs and wall-clock timeout. The test container receives only the repository workspace and no API, GitHub or LLM secrets. The container is removed after execution; only capped logs/results remain in task memory.
 
 Mounting /var/run/docker.sock into the API is a privileged host capability. The local adapter is a development integration, not a production isolation guarantee. A production deployment should use a dedicated, separately authenticated VM/microVM sandbox service with gVisor/Kata/Firecracker-style isolation.
 
