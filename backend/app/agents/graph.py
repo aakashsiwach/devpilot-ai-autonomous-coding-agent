@@ -21,7 +21,11 @@ def _after_plan(state: CodingState) -> str:
 
 
 def _after_draft(state: CodingState) -> str:
-    return "end" if state.get("errors") else "validate"
+    if not state.get("errors"):
+        return "validate"
+    if state.get("revision_count", 0) < state.get("max_revisions", MAX_REVISIONS):
+        return "revise"
+    return "end"
 
 
 def _after_validation(state: CodingState) -> str:
