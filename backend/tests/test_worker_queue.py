@@ -189,6 +189,7 @@ def test_duplicate_run_returns_existing_job_for_running_task(monkeypatch):
     monkeypatch.setattr(main_module.settings, "task_queue_enabled", True)
     monkeypatch.setattr(main_module.settings, "persistence_enabled", True)
     monkeypatch.setattr(main_module, "load_task", lambda task_id: None)
+    monkeypatch.setattr(main_module, "persist_task", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         main_module,
         "get_execution_job_for_task",
