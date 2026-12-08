@@ -6,7 +6,8 @@ from pathlib import Path
 from app.core.config import settings
 from app.integrations.github_source import GitHubRepositorySource, parse_github_url
 from app.integrations.github_app import get_github_token
-from app.rag.file_policy import should_index_path
+from app.rag.file_policy import should_index_path, SUPPORTED_SUFFIXES
+from app.agents.patching import is_safe_source_path
 from app.rag.search import search_repository
 
 
@@ -44,12 +45,12 @@ def load_task_context(
 
         source_files: dict[str, str] = {}
         total_chars = 0
-        patch_paths = [path for path in ranked_paths if Path(path).suffix.lower() == ".py"][:4]
+        patch_paths = [path for path in ranked_paths if is_safe_source_path(path)][:4]
         for path in patch_paths:
             item = files_by_path.get(path)
             if (
                 item is None
-                or Path(path).suffix.lower() != ".py"
+                or Path(path).suffix.lower() not in SUPPORTED_SUFFIXES
                 or not should_index_path(
                     item.path,
                     item.size,
@@ -76,7 +77,7 @@ def load_task_context(
 
         if not source_files:
             raise RuntimeError(
-                "No complete, safe Python patch targets under 18 KB were retrieved; non-Python chunks remain context-only"
+                "No complete, safe supported-language patch targets under 18 KB were retrieved"
             )
 
         selected = [

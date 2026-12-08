@@ -1,4 +1,4 @@
-"""Disposable Docker sandbox for running Python tests without network access.
+"""Disposable Docker sandbox for running allowlisted language test profiles without network access.
 
 The Docker daemon socket is a powerful host capability. Enable this runner only on a
 trusted development host; production should use a dedicated VM/microVM sandbox service.
@@ -6,6 +6,7 @@ trusted development host; production should use a dedicated VM/microVM sandbox s
 from __future__ import annotations
 
 import io
+import json
 import tarfile
 import time
 from dataclasses import asdict, dataclass, field
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 from app.core.config import settings
 from app.sandbox.workspace import is_safe_workspace_path
+from app.sandbox.profiles import select_test_profiles
 
 
 @dataclass
@@ -24,6 +26,7 @@ class SandboxTestResult:
     timed_out: bool = False
     duration_seconds: float = 0.0
     artifacts: list[dict] = field(default_factory=list)
+    profiles: list[str] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -88,6 +91,8 @@ class SandboxRunner:
         if len(files) > 200:
             raise ValueError("Sandbox workspace exceeds the 200-file limit")
 
+        profiles = select_test_profiles(files)
+
         try:
             import docker
         except ImportError as exc:
@@ -137,6 +142,7 @@ class SandboxRunner:
                     "PYTHONNOUSERSITE": "1",
                     "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
                     "DEVPILOT_TEST_TIMEOUT": str(self.timeout_seconds),
+                    "DEVPILOT_TEST_PROFILES": json.dumps(profiles),
                 },
             )
             container.start()
@@ -157,6 +163,7 @@ class SandboxRunner:
                     stderr="",
                     timed_out=True,
                     duration_seconds=round(time.monotonic() - started, 3),
+                    profiles=[str(profile["id"]) for profile in profiles],
                 )
 
             state = container.attrs.get("State", {})
@@ -170,6 +177,7 @@ class SandboxRunner:
                 stderr="",
                 timed_out=timed_out,
                 duration_seconds=round(time.monotonic() - started, 3),
+                profiles=[str(profile["id"]) for profile in profiles],
             )
         finally:
             if container is not None:

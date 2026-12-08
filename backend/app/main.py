@@ -892,7 +892,7 @@ def execute_approved_task(task_id: str) -> dict:
     task.events.append({
         "step": "sandbox",
         "status": "started",
-        "message": "Rebuilding the approved commit snapshot and running Python tests in an isolated container",
+        "message": "Rebuilding the approved commit snapshot and running allowlisted language-specific tests in an isolated container",
     })
     try:
         source = GitHubRepositorySource(token=get_github_token(parse_github_url(repository.clone_url), access="read"))
@@ -1022,7 +1022,7 @@ def publish_tested_task(task_id: str) -> dict:
             "## Validation\n\n"
             "- Human approval recorded before execution\n"
             "- Patch provenance revalidated against the pinned base commit\n"
-            "- Python tests passed in a disposable container with network disabled\n\n"
+            "- Approved repository test profiles passed in a disposable sandbox with network disabled\n\n"
             f"Base commit: {task.base_commit_sha}\n\n"
             "This is a draft Pull Request for final maintainer review."
         )

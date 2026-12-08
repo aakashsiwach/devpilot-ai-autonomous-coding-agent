@@ -209,3 +209,34 @@ def parse_python_file(path: str | Path) -> list[CodeSymbol]:
 
 def symbols_as_dicts(path: str | Path) -> list[dict]:
     return [asdict(symbol) for symbol in parse_python_file(path)]
+
+
+
+def source_syntax_error(path: str | Path, source: str) -> str | None:
+    """Return the first Tree-sitter syntax error without executing repository code."""
+    file_path = Path(path)
+    language = detect_language(file_path)
+    if language is None:
+        return f"Unsupported source language for {path}"
+
+    from tree_sitter import Language, Parser
+
+    grammar = Language(_tree_sitter_language(language, file_path.suffix))
+    parser = Parser(grammar)
+    tree = parser.parse(source.encode("utf-8"))
+    if not tree.root_node.has_error:
+        return None
+
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "ERROR":
+            row, column = node.start_point
+            snippet = _node_text(source.encode("utf-8"), node).strip().splitlines()
+            detail = snippet[0][:100] if snippet else "invalid syntax"
+            return f"{language} syntax error at {row + 1}:{column + 1}: {detail}"
+        if node.is_missing:
+            row, column = node.start_point
+            return f"{language} syntax error at {row + 1}:{column + 1}: missing {node.type}"
+        stack.extend(reversed(node.children))
+    return f"{language} syntax error: parser reported an invalid syntax tree"

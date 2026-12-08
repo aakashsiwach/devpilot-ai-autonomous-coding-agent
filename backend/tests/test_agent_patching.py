@@ -51,3 +51,59 @@ def test_rejects_empty_and_oversized_patches():
 def test_rejects_control_characters_in_patch_paths():
     assert not is_safe_source_path("app/bad\\x00name.py")
     assert not is_safe_source_path("app/bad\\x1fname.py")
+
+
+
+def test_language_aware_patch_validation_accepts_all_indexed_languages():
+    originals = {
+        "src/Main.java": "class Main { int value() { return 1; } }\n",
+        "src/math.js": "export function add(a, b) { return a + b; }\n",
+        "src/math.ts": "export const add = (a: number, b: number): number => a + b;\n",
+        "src/Button.tsx": "export const Button = () => <button>ok</button>;\n",
+        "lib/greeter.rb": """class Greeter
+  def hello(name)
+    "hi #{name}"
+  end
+end
+""",
+    }
+    updates = {
+        "src/Main.java": "class Main { int value() { return 2; } }\n",
+        "src/math.js": "export function add(a, b) { return a - b; }\n",
+        "src/math.ts": "export const add = (a: number, b: number): number => a - b;\n",
+        "src/Button.tsx": "export const Button = () => <button>hello</button>;\n",
+        "lib/greeter.rb": """class Greeter
+  def hello(name)
+    "hello #{name}"
+  end
+end
+""",
+    }
+    diff = build_unified_diff(originals, updates)
+    assert validate_patch(diff, updates, set(originals)) == []
+
+
+def test_language_aware_patch_validation_rejects_syntax_errors():
+    cases = {
+        "src/Main.java": "class Main { void run( { }",
+        "src/math.js": "export function add(a, b) { return a + ; }",
+        "src/math.ts": "export const add: number = ;",
+        "src/Button.tsx": "export const Button = () => <button>unterminated;",
+        "lib/greeter.rb": """class Greeter
+ def hello(
+end
+""",
+    }
+    for path, invalid in cases.items():
+        original = "valid source placeholder\n"
+        diff = build_unified_diff({path: original}, {path: invalid})
+        errors = validate_patch(diff, {path: invalid}, {path})
+        assert any("syntax" in error.lower() for error in errors), (path, errors)
+
+
+def test_supported_source_paths_are_allowed_but_untrusted_paths_are_not():
+    assert is_safe_source_path("src/Main.java")
+    assert is_safe_source_path("src/app.tsx")
+    assert is_safe_source_path("lib/greeter.rb")
+    assert not is_safe_source_path("../outside.java")
+    assert not is_safe_source_path("src/secret.json")

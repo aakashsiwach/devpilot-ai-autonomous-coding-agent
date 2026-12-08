@@ -31,7 +31,7 @@
 - [x] Commit-pinned retrieval context for coding tasks
 - [x] Structured planner and patch schemas
 - [x] Complete-file model patch proposals and unified diff generation
-- [x] Retrieved-path allowlist, Python syntax, size and changed-file validation
+- [x] Retrieved-path allowlist, language-aware Tree-sitter syntax validation, file-size and changed-file validation for Python, Java, JavaScript, TypeScript/TSX and Ruby
 - [x] Separate structured AI review and bounded revision loop
 - [x] Human review UI to inspect, approve or reject diffs
 - [x] PostgreSQL task snapshots and versioned approval-by-patch-hash records
@@ -54,7 +54,9 @@
 - [x] Bounded test-failure repair proposal; every revised patch resets approval and requires a new human decision
 - [ ] Deploy and independently security-test the remote VM/microVM executor
 - [ ] Provision trusted immutable wheelhouses per project/Python runtime and enforce binary-only offline installs in the remote executor
-- [ ] Add approved test-command profiles and integration coverage for project dependency bundles
+- [x] Derive deterministic, fixed allowlisted sandbox test profiles for pytest, Node.js, TypeScript, Maven/Gradle, Java compile and Ruby; do not accept model-supplied commands
+- [x] Integrate profile IDs into local and remote sandbox request/response paths with unit coverage
+- [ ] Provision and attest immutable offline dependency bundles/caches for npm, Maven/Gradle and Ruby in addition to hashed Python wheels
 - [ ] Adversarial guest-escape, egress, disk exhaustion and resource-exhaustion tests
 
 ## Phase 5 — Production readiness
@@ -91,8 +93,19 @@
 - [x] Graph-augmented retrieval after dense/lexical RRF ranking
 - [x] Repository graph inspection API and API documentation
 - [x] Additive Phase 7 SQL migration and startup migration for existing Phase 6 execution-job tables
-- [ ] Extend code patch generation, syntax validation, and isolated test profiles to Java, JavaScript/TypeScript and Ruby
+- [x] Extend code patch generation, Tree-sitter syntax validation, commit-pinned workspace reconstruction and isolated test-profile selection to Java, JavaScript/TypeScript and Ruby
 - [ ] Add labeled retrieval evaluation fixtures, hit-rate/MRR/nDCG scoring and baseline reports
+
+## Phase 8 — Evaluation, review and operational governance
+- [ ] Add labeled retrieval fixtures and report Recall@k, hit-rate, MRR and nDCG by language
+- [ ] Add labeled code-generation benchmark fixtures and offline regression scoring
+- [ ] Add an independently configured reviewer model/provider and calibrated reviewer evaluation
+- [ ] Add database-backed tenant/project ownership and user/membership lifecycle
+- [ ] Add repository grant administration and audit UI/API
+- [ ] Enforce per-tenant task/token/storage quotas, retention and deletion workflows
+- [ ] Enforce model/provider budgets and stop/circuit-breaker behavior before spend limits are exceeded
+- [ ] Add operational dashboards, alerts, queue lag/error rates and SLO instrumentation
+- [ ] Add deployed backup/restore, failover, load, recovery and security runbooks
 
 ## Definition of done
 A demo task starts from a pinned repository commit, produces a validated AI-reviewed patch, requires human approval, passes an isolated project test profile, and creates a draft PR only after a separate explicit publish action. Persist approvals, traces, logs, artifacts and evaluation outcomes so the run can be reproduced.
