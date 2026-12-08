@@ -25,7 +25,7 @@ RUN apt-get update \
     && ln -s /opt/gradle-9.9.1/bin/gradle /usr/local/bin/gradle \
     && rm -f /tmp/gradle-9.9.1-bin.zip \
     && pip install --no-cache-dir "pytest==8.4.2" \
-    && npm install --global --no-audit --no-fund "tsx==4.19.2" "typescript==5.7.3" \
+    && npm install --global --no-audit --no-fund "tsx@4.19.2" "typescript@5.7.3" \
     && useradd --no-create-home --uid 10001 --shell /usr/sbin/nologin sandbox
 
 COPY entrypoint.py run_tests.py /opt/devpilot/
