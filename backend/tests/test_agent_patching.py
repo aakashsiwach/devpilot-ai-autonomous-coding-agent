@@ -55,33 +55,19 @@ def test_rejects_control_characters_in_patch_paths():
 
 
 def test_language_aware_patch_validation_accepts_all_indexed_languages():
-    originals = {
-        "src/Main.java": "class Main { int value() { return 1; } }\n",
-        "src/math.js": "export function add(a, b) { return a + b; }\n",
-        "src/math.ts": "export const add = (a: number, b: number): number => a + b;\n",
-        "src/Button.tsx": "export const Button = () => <button>ok</button>;\n",
-        "lib/greeter.rb": """class Greeter
-  def hello(name)
-    "hi #{name}"
-  end
-end
-""",
+    cases = {
+        "src/Main.java": ("class Main { int value() { return 1; } }\n", "class Main { int value() { return 2; } }\n"),
+        "src/math.js": ("export function add(a, b) { return a + b; }\n", "export function add(a, b) { return a - b; }\n"),
+        "src/math.ts": ("export const add = (a: number, b: number): number => a + b;\n", "export const add = (a: number, b: number): number => a - b;\n"),
+        "src/Button.tsx": ("export const Button = () => <button>ok</button>;\n", "export const Button = () => <button>hello</button>;\n"),
+        "lib/greeter.rb": (
+            'class Greeter\n  def hello(name)\n    "hi #{name}"\n  end\nend\n',
+            'class Greeter\n  def hello(name)\n    "hello #{name}"\n  end\nend\n',
+        ),
     }
-    updates = {
-        "src/Main.java": "class Main { int value() { return 2; } }\n",
-        "src/math.js": "export function add(a, b) { return a - b; }\n",
-        "src/math.ts": "export const add = (a: number, b: number): number => a - b;\n",
-        "src/Button.tsx": "export const Button = () => <button>hello</button>;\n",
-        "lib/greeter.rb": """class Greeter
-  def hello(name)
-    "hello #{name}"
-  end
-end
-""",
-    }
-    diff = build_unified_diff(originals, updates)
-    assert validate_patch(diff, updates, set(originals)) == []
-
+    for path, (original, updated) in cases.items():
+        diff = build_unified_diff({path: original}, {path: updated})
+        assert validate_patch(diff, {path: updated}, {path}) == [], path
 
 def test_language_aware_patch_validation_rejects_syntax_errors():
     cases = {

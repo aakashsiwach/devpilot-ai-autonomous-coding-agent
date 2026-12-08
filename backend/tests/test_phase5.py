@@ -149,6 +149,8 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
     calls = []
 
     class FakeResponse:
+        content = b'{\"exit_code\":0,\"profiles\":[\"python-pytest\"]}'
+
         def raise_for_status(self):
             return None
 

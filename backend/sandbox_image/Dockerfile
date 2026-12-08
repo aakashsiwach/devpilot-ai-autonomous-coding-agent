@@ -14,7 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # is offline; this network is used only while building the immutable sandbox image.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       ca-certificates curl unzip nodejs npm openjdk-17-jdk-headless maven ruby-full ruby-bundler \
+       ca-certificates curl unzip nodejs npm default-jdk-headless maven ruby-full ruby-bundler \
     && rm -rf /var/lib/apt/lists/* \
     && curl --fail --silent --show-error --location \
        https://services.gradle.org/distributions/gradle-9.9.1-bin.zip \

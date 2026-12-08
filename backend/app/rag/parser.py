@@ -68,13 +68,14 @@ _SYMBOL_TYPES = {
     "javascript": {
         "class_declaration": "class", "function_declaration": "function",
         "generator_function_declaration": "function", "method_definition": "method",
+        "variable_declarator": "variable",
     },
     "typescript": {
         "class_declaration": "class", "abstract_class_declaration": "class",
         "interface_declaration": "interface", "type_alias_declaration": "type",
         "enum_declaration": "enum", "function_declaration": "function",
         "generator_function_declaration": "function", "method_definition": "method",
-        "method_signature": "method",
+        "method_signature": "method", "variable_declarator": "variable",
     },
     "ruby": {"class": "class", "module": "module", "method": "method", "singleton_method": "method"},
 }
