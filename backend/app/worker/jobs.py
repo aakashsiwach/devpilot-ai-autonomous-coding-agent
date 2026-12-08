@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.db import get_session
-from app.db_models import ExecutionJobRecord, TaskStateRecord
+from app.db_models import ExecutionJobRecord, RepositoryRecord, TaskStateRecord
 
 
 def _as_uuid(value: str) -> UUID:
@@ -19,7 +19,8 @@ def _as_uuid(value: str) -> UUID:
 def _public_job(row: ExecutionJobRecord, *, created: bool = False) -> dict:
     return {
         "job_id": str(row.id),
-        "task_id": str(row.task_id),
+        "task_id": str(row.task_id) if row.task_id else None,
+        "repository_id": str(row.repository_id) if row.repository_id else None,
         "job_type": row.job_type,
         "status": row.status,
         "attempts": row.attempts,
@@ -33,11 +34,24 @@ def _public_job(row: ExecutionJobRecord, *, created: bool = False) -> dict:
     }
 
 
-def enqueue_execution_job(task_id: str, *, job_type: str, payload: dict, idempotency_key: str) -> dict:
+def enqueue_execution_job(
+    task_id: str | None = None,
+    *,
+    job_type: str,
+    payload: dict,
+    idempotency_key: str,
+    repository_id: str | None = None,
+) -> dict:
     """Insert once per idempotency key; safe to call after an API timeout/retry."""
     if not settings.persistence_enabled:
         raise RuntimeError("Durable execution jobs require PERSISTENCE_ENABLED=true")
-    if job_type != "coding_task":
+    if job_type == "coding_task":
+        if not task_id or repository_id:
+            raise ValueError("Coding jobs require task_id and must not set repository_id")
+    elif job_type == "repository_index":
+        if not repository_id or task_id:
+            raise ValueError("Index jobs require repository_id and must not set task_id")
+    else:
         raise ValueError("Unsupported execution job type")
     if not idempotency_key or len(idempotency_key) > 160:
         raise ValueError("A bounded idempotency key is required")
@@ -51,7 +65,8 @@ def enqueue_execution_job(task_id: str, *, job_type: str, payload: dict, idempot
         if existing is not None:
             return _public_job(existing)
         row = ExecutionJobRecord(
-            task_id=_as_uuid(task_id),
+            task_id=_as_uuid(task_id) if task_id else None,
+            repository_id=_as_uuid(repository_id) if repository_id else None,
             job_type=job_type,
             idempotency_key=idempotency_key,
             payload=payload,
@@ -88,6 +103,25 @@ def get_execution_job_for_task(task_id: str) -> dict | None:
             .where(
                 ExecutionJobRecord.task_id == _as_uuid(task_id),
                 ExecutionJobRecord.job_type == "coding_task",
+            )
+            .order_by(ExecutionJobRecord.created_at.desc())
+            .limit(1)
+        )
+        return _public_job(row) if row else None
+    finally:
+        session.close()
+
+
+def get_execution_job_for_repository(repository_id: str) -> dict | None:
+    if not settings.persistence_enabled:
+        return None
+    session = get_session()
+    try:
+        row = session.scalar(
+            select(ExecutionJobRecord)
+            .where(
+                ExecutionJobRecord.repository_id == _as_uuid(repository_id),
+                ExecutionJobRecord.job_type == "repository_index",
             )
             .order_by(ExecutionJobRecord.created_at.desc())
             .limit(1)
@@ -136,7 +170,8 @@ def claim_execution_job(job_id: str, worker_id: str) -> dict | None:
             return None
         return {
             "job_id": str(row.id),
-            "task_id": str(row.task_id),
+            "task_id": str(row.task_id) if row.task_id else None,
+            "repository_id": str(row.repository_id) if row.repository_id else None,
             "job_type": row.job_type,
             "payload": row.payload or {},
             "attempts": row.attempts,
@@ -254,7 +289,7 @@ def reserve_execution_jobs_for_dispatch(limit: int = 100) -> list[str]:
 
 
 def finalize_exhausted_execution_jobs() -> int:
-    """Fail abandoned jobs after their final lease expires and reconcile task state."""
+    """Fail abandoned jobs after their final lease expires and reconcile entity state."""
     now = datetime.now(UTC)
     lease_cutoff = now - timedelta(seconds=settings.worker_job_lease_seconds)
     session = get_session()
@@ -278,25 +313,31 @@ def finalize_exhausted_execution_jobs() -> int:
             row.finished_at = now
             row.updated_at = now
 
-            task_record = session.get(TaskStateRecord, row.task_id)
-            if task_record is not None and task_record.state.get("status") == "running":
-                state = dict(task_record.state)
-                errors = list(state.get("errors", []))
-                errors.append(error[:1500])
-                state["errors"] = errors[-20:]
-                state["status"] = "failed"
-                state["updated_at"] = now.isoformat()
-                events = list(state.get("events", []))
-                events.append({
-                    "step": "worker",
-                    "status": "failed",
-                    "message": "Worker lease expired after the retry limit was exhausted.",
-                    "timestamp": now.isoformat(),
-                })
-                state["events"] = events
-                task_record.state = state
-                task_record.status = "failed"
-                task_record.updated_at = now
+            if row.task_id is not None:
+                task_record = session.get(TaskStateRecord, row.task_id)
+                if task_record is not None and task_record.state.get("status") == "running":
+                    state = dict(task_record.state)
+                    errors = list(state.get("errors", []))
+                    errors.append(error[:1500])
+                    state["errors"] = errors[-20:]
+                    state["status"] = "failed"
+                    state["updated_at"] = now.isoformat()
+                    events = list(state.get("events", []))
+                    events.append({
+                        "step": "worker",
+                        "status": "failed",
+                        "message": "Worker lease expired after the retry limit was exhausted.",
+                        "timestamp": now.isoformat(),
+                    })
+                    state["events"] = events
+                    task_record.state = state
+                    task_record.status = "failed"
+                    task_record.updated_at = now
+            elif row.repository_id is not None:
+                repository = session.get(RepositoryRecord, row.repository_id)
+                if repository is not None and repository.index_status in {"queued", "indexing"}:
+                    repository.index_status = "failed"
+                    repository.index_error = error[:2000]
         session.commit()
         return len(rows)
     except Exception:

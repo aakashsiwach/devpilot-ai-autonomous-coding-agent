@@ -13,8 +13,8 @@
 ## Phase 2 — Repository intelligence
 - [x] Secure GitHub REST source reader (HTTPS GitHub.com only; read-only)
 - [x] Recursive tree retrieval with truncated-tree protection
-- [x] Conservative Python allowlist, secret/generated-folder filters and file-size limits
-- [x] Syntax-aware Tree-sitter chunks with symbol and line metadata
+- [x] Conservative multi-language source allowlist, secret/generated-folder filters and file-size limits
+- [x] Syntax-aware Tree-sitter chunks with symbol and line metadata for Python, Java, JavaScript, TypeScript and Ruby
 - [x] SHA-256 incremental file detection and stale-file removal
 - [x] OpenAI embedding adapter with 1536-dimension validation
 - [x] PostgreSQL + pgvector persistence and HNSW index
@@ -22,9 +22,9 @@
 - [x] Reciprocal Rank Fusion and lexical-overlap reranking
 - [x] Index status, structure and search API routes
 - [x] Dashboard controls for indexing and code search
-- [ ] Move indexing jobs from FastAPI BackgroundTasks to Celery
-- [ ] Add Java, JavaScript/TypeScript and Ruby parsers
-- [ ] Add import/call graph and cross-file symbol relationships
+- [x] Move repository indexing jobs to the durable PostgreSQL/Celery queue (with a legacy compatibility path)
+- [x] Add Java, JavaScript/TypeScript and Ruby Tree-sitter parsers
+- [x] Persist repository-local symbol definitions, import/call references and resolved cross-file relationships; expose graph retrieval
 - [ ] Add labeled retrieval evaluation fixtures and report results
 
 ## Phase 3 — Coding workflow
@@ -79,9 +79,20 @@
 - [x] Celery Beat dispatcher that rediscovers queued work after broker/API interruptions
 - [x] Dedicated coding-task worker; the API returns HTTP 202 and exposes job status
 - [x] Refresh task snapshots from PostgreSQL so API replicas observe worker updates
-- [ ] Move repository indexing from FastAPI BackgroundTasks to Celery
+- [x] Move repository indexing from FastAPI BackgroundTasks to the durable PostgreSQL/Celery queue
 - [ ] Verify worker crash/restart, Redis outage/recovery, lease expiry and duplicate delivery against deployed services
 - [ ] Run load, failover, backup/restore and SLO tests for the queue
+
+## Phase 7 — Multi-language repository intelligence
+- [x] Tree-sitter parsers and syntax-aware chunks for Python, Java, JavaScript, TypeScript/TSX and Ruby
+- [x] Multi-language file allowlist with existing sensitive/generated path and size restrictions
+- [x] Persist code symbol definitions with file/path/language/line metadata
+- [x] Persist import/call references and resolve unambiguous repository-local targets
+- [x] Graph-augmented retrieval after dense/lexical RRF ranking
+- [x] Repository graph inspection API and API documentation
+- [x] Additive Phase 7 SQL migration and startup migration for existing Phase 6 execution-job tables
+- [ ] Extend code patch generation, syntax validation, and isolated test profiles to Java, JavaScript/TypeScript and Ruby
+- [ ] Add labeled retrieval evaluation fixtures, hit-rate/MRR/nDCG scoring and baseline reports
 
 ## Definition of done
 A demo task starts from a pinned repository commit, produces a validated AI-reviewed patch, requires human approval, passes an isolated project test profile, and creates a draft PR only after a separate explicit publish action. Persist approvals, traces, logs, artifacts and evaluation outcomes so the run can be reproduced.

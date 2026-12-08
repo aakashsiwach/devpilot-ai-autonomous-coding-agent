@@ -67,6 +67,48 @@ class CodeChunkRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CodeSymbolRecord(Base):
+    __tablename__ = "code_symbols"
+    __table_args__ = (
+        UniqueConstraint("file_id", "qualified_name", name="uq_code_symbol_file_qualified_name"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    repository_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    file_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("code_files.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    qualified_name: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    signature: Mapped[str | None] = mapped_column(Text)
+    meta_data: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CodeRelationshipRecord(Base):
+    __tablename__ = "code_relationships"
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    repository_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_symbol_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("code_symbols.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_symbol_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("code_symbols.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    relation_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_name: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    meta_data: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TaskStateRecord(Base):
     __tablename__ = "task_state_records"
 
@@ -176,10 +218,16 @@ class ExecutionJobRecord(Base):
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
-    task_id: Mapped[UUID] = mapped_column(
+    task_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("task_state_records.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+        index=True,
+    )
+    repository_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
     job_type: Mapped[str] = mapped_column(String(40), nullable=False)

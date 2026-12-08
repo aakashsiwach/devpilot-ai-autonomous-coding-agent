@@ -9,7 +9,8 @@ from uuid import uuid4
 from app.agents.graph import run_task_graph
 from app.core.config import settings
 from app.models import TaskStatus, utcnow
-from app.persistence import load_repository, load_task, persist_task
+from app.persistence import load_repository, load_task, persist_repository, persist_task
+from app.rag.index_tasks import run_repository_index
 from app.worker.celery_app import celery_app
 from app.worker.jobs import (
     claim_execution_job,
@@ -48,7 +49,50 @@ def execute_coding_job(job_id: str) -> dict:
         return {"job_id": job_id, "status": "not_claimed"}
 
     task = None
+    repository = None
     try:
+        if job["job_type"] == "repository_index":
+            repository_id = str(job.get("repository_id") or "")
+            repository = load_repository(repository_id) if repository_id else None
+            if repository is None:
+                raise RuntimeError("Queued repository-index job has no repository snapshot")
+            if repository.index_status == "indexed" and repository.indexed_commit_sha:
+                complete_execution_job(job_id, worker_id)
+                return {
+                    "job_id": job_id,
+                    "repository_id": repository.id,
+                    "status": "already_indexed",
+                    "commit_sha": repository.indexed_commit_sha,
+                }
+            repository.index_status = "indexing"
+            repository.index_error = None
+            persist_repository(repository)
+            payload = job.get("payload", {})
+            result = run_repository_index(
+                repository.id,
+                repository.clone_url,
+                str(payload.get("branch") or repository.default_branch),
+            )
+            repository = load_repository(repository.id) or repository
+            repository.indexed = True
+            repository.index_status = "indexed"
+            repository.index_error = None
+            repository.indexed_commit_sha = result["commit_sha"]
+            repository.indexed_file_count = int(result["files_seen"])
+            repository.indexed_chunk_count = int(result["indexed_chunks_total"])
+            persist_repository(repository)
+            if not complete_execution_job(job_id, worker_id):
+                logger.warning("Worker lost the lease before completing index job %s", job_id)
+                return {"job_id": job_id, "repository_id": repository.id, "status": "lease_lost"}
+            return {
+                "job_id": job_id,
+                "repository_id": repository.id,
+                "status": "indexed",
+                "commit_sha": repository.indexed_commit_sha,
+                "files": repository.indexed_file_count,
+                "chunks": repository.indexed_chunk_count,
+            }
+
         if job["job_type"] != "coding_task":
             raise ValueError(f"Unsupported execution job type: {job['job_type']}")
 
@@ -129,7 +173,7 @@ def execute_coding_job(job_id: str) -> dict:
     except Exception as exc:
         error = f"Worker execution failed: {str(exc)[:1500]}"
         retry_scheduled = retry_or_fail_execution_job(job_id, worker_id, error)
-        if task is None:
+        if job.get("task_id") and task is None:
             task = load_task(job["task_id"])
         if task is not None:
             already_finalized = task.status in {
@@ -157,10 +201,21 @@ def execute_coding_job(job_id: str) -> dict:
                 task.errors = (task.errors + [error])[-20:]
                 _record_worker_event(task, "worker", "failed", error)
                 persist_task(task, actor_id="worker")
-        logger.exception("Durable coding job %s failed", job_id)
+        if job.get("repository_id"):
+            repository = load_repository(job["repository_id"])
+            if repository is not None:
+                if retry_scheduled:
+                    repository.index_status = "queued"
+                    repository.index_error = error[:2000]
+                else:
+                    repository.index_status = "failed"
+                    repository.index_error = error[:2000]
+                persist_repository(repository)
+        logger.exception("Durable execution job %s failed", job_id)
         return {
             "job_id": job_id,
-            "task_id": job["task_id"],
+            "task_id": job.get("task_id"),
+            "repository_id": job.get("repository_id"),
             "status": "retry_scheduled" if retry_scheduled else "failed",
             "error": error,
         }

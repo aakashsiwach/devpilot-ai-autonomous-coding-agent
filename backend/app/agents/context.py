@@ -1,6 +1,8 @@
 """Task-scoped source retrieval pinned to the repository index commit."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from app.core.config import settings
 from app.integrations.github_source import GitHubRepositorySource, parse_github_url
 from app.integrations.github_app import get_github_token
@@ -42,12 +44,17 @@ def load_task_context(
 
         source_files: dict[str, str] = {}
         total_chars = 0
-        for path in ranked_paths[:4]:
+        patch_paths = [path for path in ranked_paths if Path(path).suffix.lower() == ".py"][:4]
+        for path in patch_paths:
             item = files_by_path.get(path)
-            if item is None or not should_index_path(
-                item.path,
-                item.size,
-                max_file_bytes=settings.index_max_file_bytes,
+            if (
+                item is None
+                or Path(path).suffix.lower() != ".py"
+                or not should_index_path(
+                    item.path,
+                    item.size,
+                    max_file_bytes=settings.index_max_file_bytes,
+                )
             ):
                 continue
             raw = source.read_blob(
@@ -56,7 +63,7 @@ def load_task_context(
                 max_bytes=settings.index_max_file_bytes,
             )
             text = raw.decode("utf-8")
-            if "\\x00" in text:
+            if chr(0) in text:
                 continue
             # Only send complete files to the model. Never diff against truncated source.
             if len(text) > 18_000:
@@ -69,12 +76,13 @@ def load_task_context(
 
         if not source_files:
             raise RuntimeError(
-                "No complete, safe Python source files under 18 KB were retrieved for patching"
+                "No complete, safe Python patch targets under 18 KB were retrieved; non-Python chunks remain context-only"
             )
 
         selected = [
             {
                 "path": chunk["path"],
+                "language": chunk.get("language", ""),
                 "symbol": chunk["symbol"],
                 "start_line": chunk["start_line"],
                 "end_line": chunk["end_line"],
@@ -83,7 +91,6 @@ def load_task_context(
                 "content": chunk["content"][:6000],
             }
             for chunk in chunks
-            if chunk["path"] in source_files
         ]
         return selected, source_files
     finally:

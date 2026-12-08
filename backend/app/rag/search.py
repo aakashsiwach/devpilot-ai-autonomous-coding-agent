@@ -20,6 +20,7 @@ def search_repository(repository_id: str, query: str, limit: int = 8) -> list[di
         return [
             {
                 "path": item.path,
+                "language": item.language,
                 "symbol": item.symbol,
                 "content": item.content,
                 "start_line": item.start_line,

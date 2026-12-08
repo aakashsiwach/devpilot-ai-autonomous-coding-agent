@@ -189,7 +189,6 @@ def test_duplicate_run_returns_existing_job_for_running_task(monkeypatch):
     monkeypatch.setattr(main_module.settings, "task_queue_enabled", True)
     monkeypatch.setattr(main_module.settings, "persistence_enabled", True)
     monkeypatch.setattr(main_module, "load_task", lambda task_id: None)
-    monkeypatch.setattr(main_module, "persist_task", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         main_module,
         "get_execution_job_for_task",
@@ -211,3 +210,88 @@ def test_duplicate_run_returns_existing_job_for_running_task(monkeypatch):
     assert response.status_code == 202
     assert response.json()["job_id"] == "job-existing"
     assert response.json()["status"] == "running"
+
+
+def test_repository_index_worker_executes_indexer_and_persists_status(monkeypatch):
+    repository = Repository(
+        id="repo-index-worker",
+        name="sample",
+        clone_url="https://github.com/example/sample",
+        index_status="queued",
+    )
+    monkeypatch.setattr(settings, "persistence_enabled", True)
+    monkeypatch.setattr(
+        worker_tasks,
+        "claim_execution_job",
+        lambda job_id, worker_id: {
+            "job_id": job_id,
+            "task_id": None,
+            "repository_id": repository.id,
+            "job_type": "repository_index",
+            "payload": {"branch": "main"},
+            "attempts": 1,
+            "max_attempts": 3,
+        },
+    )
+    monkeypatch.setattr(worker_tasks, "load_repository", lambda repository_id: repository)
+    monkeypatch.setattr(
+        worker_tasks,
+        "run_repository_index",
+        lambda repository_id, clone_url, branch: {
+            "commit_sha": "d" * 40,
+            "files_seen": 12,
+            "indexed_chunks_total": 47,
+        },
+    )
+    persisted = []
+    monkeypatch.setattr(
+        worker_tasks,
+        "persist_repository",
+        lambda value: persisted.append(value.index_status),
+    )
+    monkeypatch.setattr(worker_tasks, "complete_execution_job", lambda *args: True)
+
+    result = worker_tasks.execute_coding_job.run("job-index-success")
+
+    assert result["status"] == "indexed"
+    assert repository.index_status == "indexed"
+    assert repository.indexed_commit_sha == "d" * 40
+    assert repository.indexed_file_count == 12
+    assert repository.indexed_chunk_count == 47
+    assert persisted == ["indexing", "indexed"]
+
+
+def test_repository_index_api_creates_durable_job(monkeypatch):
+    repositories.clear()
+    tasks.clear()
+    repository = Repository(
+        id="repo-index-api",
+        name="sample",
+        clone_url="https://github.com/example/sample",
+        index_status="pending",
+    )
+    repositories[repository.id] = repository
+
+    monkeypatch.setattr(main_module.settings, "task_queue_enabled", True)
+    monkeypatch.setattr(main_module.settings, "persistence_enabled", True)
+    monkeypatch.setattr(main_module, "load_repository", lambda repository_id: None)
+    monkeypatch.setattr(main_module, "persist_repository", lambda value: None)
+    monkeypatch.setattr(main_module, "get_execution_job_for_repository", lambda repository_id: None)
+    monkeypatch.setattr(
+        main_module,
+        "enqueue_execution_job",
+        lambda **kwargs: {
+            "job_id": "job-index-api",
+            "job_type": "repository_index",
+            "status": "queued",
+            "repository_id": repository.id,
+        },
+    )
+
+    client = TestClient(main_module.app)
+    response = client.post(f"/api/v1/repositories/{repository.id}/index")
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued"
+    assert response.json()["job_id"] == "job-index-api"
+    assert repository.index_status == "queued"
