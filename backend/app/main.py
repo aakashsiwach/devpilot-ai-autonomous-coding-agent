@@ -55,6 +55,7 @@ from app.persistence import (
 )
 from app.sandbox.workspace import build_task_workspace
 from app.store import repositories, tasks
+from app.worker.jobs import enqueue_execution_job, get_execution_job_for_task
 
 app = FastAPI(
     title=settings.app_name,
@@ -104,10 +105,11 @@ async def enforce_auth_rate_limits_and_persistence(request: Request, call_next):
             index = parts_for_restore.index("tasks")
             if len(parts_for_restore) > index + 1:
                 task_id = parts_for_restore[index + 1]
-                if task_id not in tasks:
-                    restored = load_task(task_id)
-                    if restored is not None:
-                        tasks[task_id] = restored
+                # Workers update PostgreSQL independently of this API process.
+                # Refresh cached objects so API replicas observe worker progress.
+                restored = load_task(task_id)
+                if restored is not None:
+                    tasks[task_id] = restored
 
     if settings.auth_required and not excluded and path.startswith("/api/v1/"):
         token = token_from_request(request)
@@ -202,6 +204,7 @@ def health() -> dict[str, str | bool]:
         "sandbox_backend": settings.sandbox_backend,
         "persistence_enabled": settings.persistence_enabled,
         "langgraph_checkpointing_enabled": settings.langgraph_checkpointing_enabled,
+        "task_queue_enabled": settings.task_queue_enabled,
         "auth_required": settings.auth_required,
     }
 
@@ -404,6 +407,10 @@ async def task_events(task_id: str) -> StreamingResponse:
     async def stream() -> AsyncIterator[str]:
         last = 0
         while True:
+            if settings.persistence_enabled:
+                restored = load_task(task_id)
+                if restored is not None:
+                    tasks[task_id] = restored
             current = tasks.get(task_id)
             if current is None:
                 break
@@ -424,11 +431,21 @@ async def task_events(task_id: str) -> StreamingResponse:
 
 
 @app.post("/api/v1/tasks/{task_id}/run")
-def run_task(task_id: str) -> dict:
+def run_task(task_id: str, response: Response) -> dict:
     task = tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     if task.status != TaskStatus.QUEUED:
+        if settings.task_queue_enabled:
+            existing_job = get_execution_job_for_task(task_id)
+            if existing_job is not None:
+                response.status_code = 202
+                return {
+                    "task_id": task_id,
+                    "job_id": existing_job["job_id"],
+                    "status": existing_job["status"],
+                    "queue": "postgresql-celery",
+                }
         raise HTTPException(status_code=409, detail="Task is not queued")
 
     repository = repositories.get(task.repository_id)
@@ -444,6 +461,53 @@ def run_task(task_id: str) -> dict:
             status_code=409,
             detail="This MVP only runs tasks on the repository's indexed default branch",
         )
+
+    if settings.task_queue_enabled:
+        if not settings.persistence_enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Durable task execution requires PERSISTENCE_ENABLED=true",
+            )
+        task.base_commit_sha = repository.indexed_commit_sha
+        task.updated_at = utcnow()
+        try:
+            # Persist the task snapshot before inserting the job row (the job has a task FK).
+            persist_task(task, actor_id="system")
+            job = enqueue_execution_job(
+                task.id,
+                job_type="coding_task",
+                payload={"indexed_commit_sha": repository.indexed_commit_sha},
+                idempotency_key=f"coding-task:{task.id}:generation:v1",
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Coding task could not be durably queued",
+            ) from exc
+
+        if not any(event.get("job_id") == job["job_id"] for event in task.events):
+            task.events.append({
+                "step": "queue",
+                "status": "queued",
+                "message": "Coding workflow was durably queued for a worker.",
+                "job_id": job["job_id"],
+            })
+            task.updated_at = utcnow()
+            try:
+                persist_task(task, actor_id="system")
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Queued task event could not be persisted",
+                ) from exc
+
+        response.status_code = 202
+        return {
+            "task_id": task_id,
+            "job_id": job["job_id"],
+            "status": job["status"],
+            "queue": "postgresql-celery",
+        }
 
     task.status = TaskStatus.RUNNING
     task.base_commit_sha = repository.indexed_commit_sha
@@ -506,6 +570,17 @@ def run_task(task_id: str) -> dict:
         "revision_count": task.revision_count,
         "retrieved_paths": task.retrieved_paths,
     }
+
+
+@app.get("/api/v1/tasks/{task_id}/job")
+def get_task_job(task_id: str) -> dict:
+    task = tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    job = get_execution_job_for_task(task_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="No durable execution job exists for this task")
+    return job
 
 
 @app.post("/api/v1/tasks/{task_id}/resume")

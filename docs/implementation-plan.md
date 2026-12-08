@@ -71,8 +71,17 @@
 - [ ] Enforce tenant-level retention, quotas and membership lifecycle
 - [ ] Add budget enforcement, alerting, dashboards and operational SLOs
 - [ ] Add load, failover, backup/restore and security tests against deployed services
-- [ ] Move task generation/execution to an idempotent durable worker queue
 - [ ] Production deployment hardening, secret management and incident/recovery runbooks
+
+## Phase 6 — Durable worker execution
+- [x] PostgreSQL execution-job ledger with task-scoped idempotency keys and bounded retry policy
+- [x] Atomic worker leases, duplicate-delivery rejection and stale-lease recovery
+- [x] Celery Beat dispatcher that rediscovers queued work after broker/API interruptions
+- [x] Dedicated coding-task worker; the API returns HTTP 202 and exposes job status
+- [x] Refresh task snapshots from PostgreSQL so API replicas observe worker updates
+- [ ] Move repository indexing from FastAPI BackgroundTasks to Celery
+- [ ] Verify worker crash/restart, Redis outage/recovery, lease expiry and duplicate delivery against deployed services
+- [ ] Run load, failover, backup/restore and SLO tests for the queue
 
 ## Definition of done
 A demo task starts from a pinned repository commit, produces a validated AI-reviewed patch, requires human approval, passes an isolated project test profile, and creates a draft PR only after a separate explicit publish action. Persist approvals, traces, logs, artifacts and evaluation outcomes so the run can be reproduced.

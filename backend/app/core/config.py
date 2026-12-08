@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     auto_repair_enabled: bool = False
     max_repair_attempts: int = Field(default=2, ge=0, le=3)
 
+    task_queue_enabled: bool = False
+    worker_job_lease_seconds: int = Field(default=1200, ge=960, le=7200)
+    worker_job_max_attempts: int = Field(default=3, ge=1, le=10)
+    worker_dispatch_interval_seconds: int = Field(default=10, ge=2, le=300)
+    worker_dispatch_retry_seconds: int = Field(default=30, ge=5, le=600)
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode="after")
@@ -73,6 +79,8 @@ class Settings(BaseSettings):
                 raise ValueError("Remote sandbox requires SANDBOX_REMOTE_URL and SANDBOX_REMOTE_TOKEN")
         if self.langgraph_checkpointing_enabled and not self.persistence_enabled:
             raise ValueError("LangGraph checkpointing requires PERSISTENCE_ENABLED=true")
+        if self.task_queue_enabled and not self.persistence_enabled:
+            raise ValueError("TASK_QUEUE_ENABLED requires PERSISTENCE_ENABLED=true")
         if self.sandbox_backend == "remote" and self.sandbox_enabled and not self.persistence_enabled:
             raise ValueError("Remote sandbox execution requires persistence for test logs and artifacts")
         return self

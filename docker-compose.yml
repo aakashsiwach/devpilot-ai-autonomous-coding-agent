@@ -17,7 +17,20 @@ services:
   worker:
     build:
       context: ./backend
-    command: celery -A app.worker.celery_app:celery_app worker --loglevel=info
+    command: celery -A app.worker.celery_app:celery_app worker --loglevel=info --concurrency=2 --prefetch-multiplier=1
+    env_file: .env
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    build:
+      context: ./backend
+    command: celery -A app.worker.celery_app:celery_app beat --loglevel=info
     env_file: .env
     volumes:
       - ./backend:/app
@@ -51,6 +64,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/sql/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
       - ./backend/sql/phase5.sql:/docker-entrypoint-initdb.d/002-phase5.sql:ro
+      - ./backend/sql/phase6.sql:/docker-entrypoint-initdb.d/003-phase6.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U devpilot -d devpilot"]
       interval: 5s
