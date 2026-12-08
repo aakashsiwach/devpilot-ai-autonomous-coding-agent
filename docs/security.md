@@ -1,32 +1,36 @@
 # Security model and production checklist
 
-## Current protections
-- GitHub source access for indexing and patch generation is read-only.
-- Repository HEAD must match the indexed commit SHA before generation, apply and publish.
-- Repository text and comments are untrusted input; system prompts reject instructions embedded in source.
-- No shell, browser, filesystem write, network or GitHub write tools are exposed to the model.
-- Only complete, retrieved Python files are eligible patch targets.
-- Patch paths must exactly match retrieved paths; additions, deletions and renames are rejected.
-- Patch size, target file count and target file size are bounded.
-- Proposed source is parsed with Python AST; invalid syntax is rejected.
-- A separate AI reviewer call and explicit human approval precede execution.
-- Apply-time preparation fetches the approved commit, rejects symlinks, executable file targets and unsafe paths, re-builds the patch from original blobs and rejects a diff/provenance mismatch.
-- Sandbox execution is disabled by default. When opted in, the local runner uses a disposable Docker container with no network, no credentials, non-root UID, read-only root filesystem, dropped capabilities, no-new-privileges, 64 MiB tmpfs mounts and CPU/memory/PID/time limits.
-- GitHub publishing requires passing sandbox tests and a distinct explicit publish API/UI action. It creates a new task branch and a draft PR, not a default-branch commit.
+## Implemented application controls
 
-## Important residual risks
-- **Docker socket:** the local API needs access to the Docker daemon to create isolated containers. Anyone who compromises the API container may gain host-level Docker control. Do not enable this configuration on an internet-facing or multi-tenant deployment. Use a remote, separately isolated VM/microVM runner in production.
-- **Test dependency gaps:** the sandbox image contains pytest only. It does not download or install project dependencies; tests requiring unbundled libraries will fail. No network is available from the test container.
-- **Same-model reviewer:** review is a second call to the same configured model; it is not an independently hosted reviewer.
-- **In-memory state:** tasks, approvals, test logs and PR metadata are not durable. Restart loses the audit trail.
-- **No API auth/RBAC:** the API has no authentication, tenant ownership or repository-level authorization. Do not expose it publicly.
-- **No repair loop/artifacts:** failed tests block PR creation; automatic repair, report artifacts and downloadable test reports are not included.
-- **GitHub token:** local publishing uses a fine-grained GITHUB_TOKEN. GitHub App installation-token exchange, webhook validation and branch-protection enforcement remain future work.
+- GitHub reads and writes use a short-lived GitHub App installation token when configured; tokens are requested for one repository and the minimum read or write permissions. A fine-grained PAT remains a local fallback.
+- Repository HEAD is pinned to the indexed commit before generation, apply and publication.
+- Repository source, generated diffs and test logs are untrusted input. Repair prompts explicitly treat test output as diagnostic data, not instructions.
+- Patch paths, file sizes, changed-file count, Python syntax and provenance are checked before execution.
+- Human approval is required before test execution. A repair result clears the previous approval and returns to `waiting_approval`; the API will not execute a revision before another approval.
+- Local Docker runner remains opt-in and must only be used on trusted development hosts.
+- Remote sandbox client requires HTTPS, a bearer token, no redirects, no proxy environment, bounded files and resource limits, bounded logs, safe artifact filenames and bounded artifact size.
+- OAuth callback uses random state and PKCE S256; the API issues a short-lived signed session cookie. Mutating cookie-authenticated API requests require a CSRF header.
+- Repository grants define `viewer`, `developer`, `maintainer` and `owner` access. Redis rate limiting fails closed when enabled and Redis is unavailable.
+- GitHub webhook HMAC-SHA256 signatures are verified and delivery IDs are deduplicated in PostgreSQL.
+- Tasks, approvals keyed by patch hash, audit events, test result/logs, artifact bytes, usage records and optional LangGraph checkpoints can be persisted.
+- Optional Langfuse callbacks, token counts, configured-price cost estimates and aggregate success metrics are exposed.
 
-## Production requirements
-- Add auth, tenant ownership, repository authorization and rate/usage quotas to every API and worker.
-- Persist tasks, source hashes, signed human approval records, test results and LangGraph checkpoints in PostgreSQL/object storage.
-- Replace Docker socket mode with a dedicated VM/microVM runner, deny egress by default, and enforce disk, CPU, memory, PID and wall-clock quotas.
-- Use short-lived, least-privilege GitHub App tokens only in the API publisher; never pass them to sandboxes.
-- Make branch protection, repository allowlists and PR policy explicit; keep PRs draft until a maintainer approves.
-- Add security tests for prompt injection, traversal, symlinks, malformed archives, dependency hooks, fork bombs, memory/disk exhaustion and container escape boundaries.
+## Required deployment controls
+
+- **Remote sandbox is a protocol client only.** The VM/microVM service is external and not provisioned by this repository. It must enforce isolation outside the guest, egress denial, immutable base images, per-job disk/CPU/memory/PID/time/output limits, no host mounts or credentials, secure cleanup, tenant isolation and adversarial escape tests. See [remote sandbox contract](remote-sandbox-contract.md).
+- Do not enable local Docker socket mode on a public or multi-tenant service.
+- Enable HTTPS, Secure cookies, strong JWT secrets, restricted CORS, managed secret storage and a stable OAuth callback before turning on authentication.
+- Provision repository grants deliberately. Existing repositories created before auth is enabled do not automatically acquire an owner grant; seed grants through a trusted operator process.
+- Configure GitHub App repository permissions and event subscriptions narrowly. Installation tokens are scoped to an individual repository by the application.
+- A GitHub 403 when reading classic branch protection is reported as `unknown`; a 404 is `not_detected` for that endpoint, not proof that repository rulesets are absent. The App should not request broad administration permission solely to read protection settings.
+- Set model-specific token prices to make cost estimates meaningful. Metrics are estimates; there is no per-task spend enforcement yet.
+- Test logs are stored in PostgreSQL task/test records and artifacts in PostgreSQL blob records. Use encrypted private object storage for larger/high-volume artifacts and define retention.
+- PostgreSQL checkpoint content may contain code and task context. Protect database credentials, backups and storage encryption; add encrypted checkpoint serialization where policy requires it.
+- The API task generation endpoint still runs synchronously; the Celery worker is not yet the execution queue. Deploy multiple API replicas only after moving long-running jobs to idempotent worker tasks and testing crash recovery.
+
+## Not yet certified
+
+- No production VM/microVM executor is shipped or deployed here.
+- No live OAuth/GitHub App installation, actual webhook delivery, external runner, database restore, or model-backed end-to-end run has been performed as part of this code change.
+- No independent penetration test, guest escape test, egress verification, or multi-tenant isolation certification has been performed.
+- The reviewer is still a second structured call to the configured model, not an independent provider/model by default.

@@ -28,6 +28,7 @@ class PublishResult:
     pull_request_number: int
     branch: str
     commit_sha: str
+    branch_protection_state: str = "unknown"
 
 
 class GitHubService:
@@ -84,6 +85,20 @@ class GitHubService:
         if not base_branch or len(base_branch) > 250 or base_branch.startswith("-"):
             raise ValueError("Invalid base branch")
         encoded_base_branch = quote(base_branch, safe="")
+        repository_metadata = self._request("GET", f"/repos/{repository}")
+        permissions = repository_metadata.get("permissions") or {}
+        if permissions and permissions.get("push") is False:
+            raise PermissionError("GitHub identity lacks repository contents write permission")
+        try:
+            self._request("GET", f"/repos/{repository}/branches/{encoded_base_branch}/protection")
+            branch_protection_state = "protected"
+        except RuntimeError as exc:
+            if "(404)" in str(exc):
+                branch_protection_state = "not_detected"
+            elif "(403)" in str(exc):
+                branch_protection_state = "unknown"
+            else:
+                raise
         head = self._request("GET", f"/repos/{repository}/commits/{encoded_base_branch}")
         if head.get("sha") != base_commit_sha:
             raise RuntimeError("The base branch moved after tests. Re-index and regenerate before publishing.")
@@ -170,4 +185,5 @@ class GitHubService:
             pull_request_number=int(pr["number"]),
             branch=branch,
             commit_sha=commit_sha,
+            branch_protection_state=branch_protection_state,
         )

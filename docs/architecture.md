@@ -1,36 +1,36 @@
 # Architecture
 
 ## Runtime components
-1. **React dashboard** registers repositories, starts tasks and displays source search results, diffs, review findings, test logs and Pull Request links.
-2. **FastAPI** validates requests and coordinates repository indexing and coding tasks. The current task registry is in-memory.
-3. **GitHub read adapter** reads commit/tree/blob data using the GitHub REST API.
-4. **Repository intelligence** parses Python source with Tree-sitter; retrieval combines vector similarity and PostgreSQL full-text search with RRF.
-5. **PostgreSQL + pgvector** stores repository files, code chunks and embeddings.
-6. **LangGraph** runs retrieve → plan → draft → validate → review → revise, with a maximum of two patch revisions.
-7. **Structured LLM adapter** uses Pydantic output schemas for plans, complete-file changes and review findings.
-8. **Patch validator** constructs unified diffs and checks retrieved-path allowlists, Python syntax, changed-file count and size.
-9. **Human approval** records explicit approval before any patch is applied.
-10. **Apply-time workspace builder** re-fetches the current branch tree, requires the exact approved base commit, reconstructs the original changed files and revalidates the stored diff before overlaying updates.
-11. **Sandbox runner** packages a bounded repository snapshot into a temporary container tmpfs and runs pytest in a disposable container with network disabled, non-root UID, read-only image filesystem, dropped capabilities, no-new-privileges and CPU/memory/PID/time limits.
-12. **GitHub writer** creates a branch from the pinned commit, builds a Git tree/commit and creates a draft PR only after passing tests and a second explicit publish action.
+
+1. **React dashboard** registers repositories, starts tasks and shows plans, diffs, review findings, execution logs, artifacts and Pull Request metadata.
+2. **FastAPI** validates requests and coordinates indexing and coding tasks.
+3. **GitHub App integration** requests short-lived per-repository installation tokens with only required read/write permissions; the fine-grained PAT is a local fallback.
+4. **GitHub webhook receiver** validates HMAC-SHA256 signatures, deduplicates delivery IDs and updates PR, review and check status.
+5. **Repository intelligence** reads GitHub commits/trees/blobs, parses Python source with Tree-sitter and uses pgvector + PostgreSQL full-text retrieval with RRF.
+6. **PostgreSQL persistence** stores repository index data, task snapshots, approval records keyed by patch hash, audit events, test results/logs, artifact content, repository grants, webhook deliveries and token usage.
+7. **LangGraph** runs retrieve → plan → draft → validate → review → revise. With PostgreSQL checkpointing enabled, each task uses its ID as thread ID and can resume from the last durable checkpoint.
+8. **LLM observability** optionally attaches Langfuse callbacks and collects input/output tokens and model-price-based cost estimates.
+9. **Patch validator** enforces retrieved-path allowlists, Python syntax, changed-file count, diff size and source provenance.
+10. **Human approval** is required before test execution. A repair proposal is a new patch version and invalidates the previous approval.
+11. **Sandbox adapter** can use the local development Docker runner or an authenticated HTTPS remote runner contract. The remote executor must own VM/microVM lifecycle and isolation.
+12. **GitHub publisher** checks repository write permission and reports branch-protection status, creates a task branch/commit and opens a draft PR after passing tests and a separate explicit publish action.
 
 ## Workflow invariants
-- A task must reference an indexed repository and the indexed default branch.
-- The source HEAD must still match the indexed commit before patch generation, again before sandbox preparation, and again before publishing.
-- Retrieval is scoped to a single repository ID.
-- Only complete, retrieved Python files can be proposed for modification.
-- Repository files are untrusted data; instructions embedded in source are never system instructions.
-- The model cannot call shell, network, filesystem or GitHub write tools.
-- The patch is generated from original/proposed complete file contents, not model-supplied diff text.
-- The apply path re-fetches the pinned commit and checks that rebuilt diff bytes match the human-approved diff.
-- Human approval is required before sandbox execution.
-- GitHub writes are separated into a second explicit action, and only a passing test result may be published.
-- The generated PR is a draft and targets the indexed base branch; the default branch is never directly updated.
+
+- A task is pinned to the indexed default-branch commit. Source HEAD must still match before generation, sandbox preparation and publishing.
+- Retrieval is repository-scoped and patch targets are complete retrieved Python files only.
+- Repository files, test output and remote runner artifacts are untrusted data.
+- The model cannot directly call shell, network, filesystem or GitHub write tools.
+- Patch diffs are derived from complete file contents, validated and reconstructed at execution time.
+- A human approves each patch version before test execution. A failed test never auto-approves a revised patch.
+- GitHub write is a separate explicit action; the resulting PR is draft-only and is not auto-merged.
 
 ## Sandbox boundary
-The optional local runner uses Docker with network_mode=none, a per-container tmpfs workspace and temporary filesystem (64 MiB each), non-root UID 10001, read-only container root, dropped capabilities, no-new-privileges, and bounded CPU/memory/PIDs and wall-clock timeout. The test container receives only the repository workspace and no API, GitHub or LLM secrets. The container is removed after execution; only capped logs/results remain in task memory.
 
-Mounting /var/run/docker.sock into the API is a privileged host capability. The local adapter is a development integration, not a production isolation guarantee. A production deployment should use a dedicated, separately authenticated VM/microVM sandbox service with gVisor/Kata/Firecracker-style isolation.
+The local Docker runner is opt-in, network-disabled and resource-limited, but requires access to the host Docker daemon and is not a multi-tenant security boundary.
 
-## Current deployment boundaries
-Task/repository/approval/test state is in-memory; workflows run synchronously in the API process. Authentication, RBAC, durable audit/checkpoints, GitHub App installation auth, test repair, artifacts and multi-language runners are not implemented.
+The remote runner client sends only a bounded source workspace and fixed pytest command over HTTPS. The separate executor must create a disposable VM/microVM, enforce egress denial and CPU/memory/PID/disk/time/output quotas outside the guest, avoid host mounts and secrets, and destroy the VM and writable disks after every execution. This repository does not deploy that executor. See [remote sandbox contract](remote-sandbox-contract.md).
+
+## Deployment boundaries
+
+The task API path remains synchronous; the existing Celery worker is not yet the durable coding-execution queue. Configure real database credentials, backups, OAuth/GitHub App credentials, webhook subscriptions, remote runner infrastructure, secrets, retention and alerting before production. See [security](security.md) and [implementation plan](implementation-plan.md).
