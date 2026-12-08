@@ -6,7 +6,7 @@ IGNORED_PARTS = {
     "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", "coverage", "site-packages",
 }
 SENSITIVE_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
-SUPPORTED_SUFFIXES = {".py"}
+SUPPORTED_SUFFIXES = {".py", ".java", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".rb"}
 
 
 def should_index_path(path: str, size: int, max_file_bytes: int = 250_000) -> bool:

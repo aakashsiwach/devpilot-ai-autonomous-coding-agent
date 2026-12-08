@@ -22,3 +22,17 @@ def test_sandbox_archive_contains_files_and_ready_marker():
 def test_sandbox_archive_rejects_path_traversal():
     with pytest.raises(ValueError, match="Unsafe path"):
         SandboxRunner._archive({"../outside.py": "print('no')"})
+
+
+
+def test_sandbox_archive_accepts_supported_languages_and_manifests():
+    archive = SandboxRunner._archive({
+        "src/Main.java": "class Main {}\n",
+        "src/main.ts": "export const value: number = 1;\n",
+        "package.json": '{"scripts":{"test":"node --test"}}\n',
+        "package-lock.json": '{"lockfileVersion":3}\n',
+        "pom.xml": "<project/>\n",
+    })
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        names = set(tar.getnames())
+    assert {"src/Main.java", "src/main.ts", "package.json", "package-lock.json", "pom.xml"} <= names
