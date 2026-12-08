@@ -36,7 +36,8 @@
 - [x] Human review UI to inspect, approve or reject diffs
 - [x] PostgreSQL task snapshots and versioned approval-by-patch-hash records
 - [x] Durable LangGraph PostgreSQL checkpoint adapter and interrupted-task resume endpoint
-- [ ] Add independently hosted reviewer model and evaluated reviewer calibration
+- [x] Add separately configured HTTPS OpenAI-compatible reviewer endpoint/model/credential with strict no-fallback behavior
+- [ ] Add labeled reviewer benchmark cases, calibration scoring and quality/consistency baseline
 
 ## Phase 4 — Validation and GitHub
 - [x] Apply-time source re-fetch pinned to the approved commit
@@ -99,7 +100,8 @@
 ## Phase 8 — Evaluation, review and operational governance
 - [ ] Add labeled retrieval fixtures and report Recall@k, hit-rate, MRR and nDCG by language
 - [ ] Add labeled code-generation benchmark fixtures and offline regression scoring
-- [ ] Add an independently configured reviewer model/provider and calibrated reviewer evaluation
+- [x] Add separately configured HTTPS OpenAI-compatible reviewer endpoint/model/credential with strict no-fallback behavior
+- [ ] Add labeled reviewer benchmark cases, calibration scoring and quality/consistency baseline
 - [ ] Add database-backed tenant/project ownership and user/membership lifecycle
 - [ ] Add repository grant administration and audit UI/API
 - [ ] Enforce per-tenant task/token/storage quotas, retention and deletion workflows

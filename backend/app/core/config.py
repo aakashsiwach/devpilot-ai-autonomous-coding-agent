@@ -15,7 +15,12 @@ class Settings(BaseSettings):
     langgraph_checkpointing_enabled: bool = False
 
     openai_api_key: str | None = None
+    openai_base_url: str | None = None
     openai_model: str = "gpt-4.1-mini"
+    reviewer_enabled: bool = False
+    reviewer_model: str = "gpt-4.1"
+    reviewer_api_key: str | None = None
+    reviewer_base_url: str | None = None
     openai_embedding_model: str = "text-embedding-3-small"
     github_token: str | None = None
     github_app_id: str | None = None
@@ -68,6 +73,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security_configuration(self):
+        if self.reviewer_enabled:
+            if not self.reviewer_api_key:
+                raise ValueError("REVIEWER_API_KEY is required when REVIEWER_ENABLED=true")
+            if not self.reviewer_base_url or not self.reviewer_base_url.startswith("https://"):
+                raise ValueError("REVIEWER_BASE_URL must be an HTTPS OpenAI-compatible endpoint")
+            primary_url = (self.openai_base_url or "https://api.openai.com/v1").rstrip("/")
+            reviewer_url = self.reviewer_base_url.rstrip("/")
+            if primary_url == reviewer_url:
+                raise ValueError("Independent reviewer must use a different endpoint from the generator")
+            if self.openai_api_key and self.reviewer_api_key == self.openai_api_key:
+                raise ValueError("Independent reviewer must use a separate API credential")
+            if not self.reviewer_model.strip():
+                raise ValueError("REVIEWER_MODEL cannot be empty")
         if self.auth_required and not self.persistence_enabled:
             raise ValueError("AUTH_REQUIRED requires PERSISTENCE_ENABLED=true for tenant isolation")
         if self.auth_required and (not self.auth_jwt_secret or len(self.auth_jwt_secret) < 32):

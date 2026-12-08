@@ -33,4 +33,5 @@
 - No production VM/microVM executor is shipped or deployed here.
 - No live OAuth/GitHub App installation, actual webhook delivery, external runner, database restore, or model-backed end-to-end run has been performed as part of this code change.
 - No independent penetration test, guest escape test, egress verification, or multi-tenant isolation certification has been performed.
-- The reviewer is still a second structured call to the configured model, not an independent provider/model by default.
+- With `REVIEWER_ENABLED=true`, the review node uses a separately configured HTTPS endpoint, model and API key; it does not silently fall back to the generation model. When disabled, the legacy same-model second call remains available for local compatibility.
+- Reviewer model/provider calibration and a labeled reviewer benchmark remain pending.

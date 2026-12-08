@@ -4,7 +4,7 @@ from app.rag.embeddings import EmbeddingService
 from app.rag.retriever import RepositoryRetriever
 
 
-def search_repository(repository_id: str, query: str, limit: int = 8) -> list[dict]:
+def search_repository(repository_id: str, query: str, limit: int = 8, candidate_limit: int = 40) -> list[dict]:
     embedder = EmbeddingService()
     query_vector = embedder.embed_query(query)
     if len(query_vector) != 1536:
@@ -16,6 +16,7 @@ def search_repository(repository_id: str, query: str, limit: int = 8) -> list[di
             query=query,
             query_embedding=query_vector,
             limit=limit,
+            candidate_limit=candidate_limit,
         )
         return [
             {

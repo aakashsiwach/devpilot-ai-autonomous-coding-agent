@@ -9,7 +9,7 @@
 5. **GitHub webhook receiver** validates HMAC-SHA256 signatures, deduplicates delivery IDs and updates PR, review and check status.
 6. **Repository intelligence** reads GitHub commits/trees/blobs, parses Python/Java/JavaScript/TypeScript/Ruby source with Tree-sitter, persists symbols/import/call edges, and uses pgvector + PostgreSQL full-text retrieval with RRF and graph expansion.
 7. **PostgreSQL persistence** stores repository index data, task snapshots, approval records keyed by patch hash, audit events, test results/logs, artifact content, repository grants, webhook deliveries and token usage.
-8. **LangGraph** runs retrieve → plan → draft → validate → review → revise. With PostgreSQL checkpointing enabled, each task uses its ID as thread ID and can resume from the last durable checkpoint.
+8. **LangGraph** runs retrieve → plan → draft → validate → review → revise. With PostgreSQL checkpointing enabled, each task uses its ID as thread ID and can resume from the last durable checkpoint. When `REVIEWER_ENABLED=true`, the review node calls a separately configured HTTPS OpenAI-compatible endpoint/model/key and fails closed rather than falling back to the generator.
 9. **LLM observability** optionally attaches Langfuse callbacks and collects input/output tokens and model-price-based cost estimates.
 10. **Patch validator** enforces retrieved-path allowlists, Python syntax, changed-file count, diff size and source provenance.
 11. **Human approval** is required before test execution. A repair proposal is a new patch version and invalidates the previous approval.
