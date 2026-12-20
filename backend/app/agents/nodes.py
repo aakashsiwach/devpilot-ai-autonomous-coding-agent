@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 
-from app.core.config import settings
-
 from app.agents.context import load_task_context
 from app.agents.llm import get_chat_model
 from app.agents.patching import build_unified_diff, validate_patch
