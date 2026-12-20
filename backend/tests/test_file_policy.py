@@ -5,8 +5,11 @@ def test_allows_small_python_files():
     assert should_index_path("src/auth.py", 120)
 
 
-def test_skips_non_python_and_generated_files():
-    assert not should_index_path("src/auth.ts", 120)
+def test_allows_supported_languages_and_skips_generated_files():
+    assert should_index_path("src/auth.ts", 120)
+    assert should_index_path("src/Main.java", 120)
+    assert should_index_path("lib/greeter.rb", 120)
+    assert not should_index_path("README.md", 120)
     assert not should_index_path("node_modules/pkg/file.py", 120)
     assert not should_index_path(".venv/lib/site.py", 120)
 

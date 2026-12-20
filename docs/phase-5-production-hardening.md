@@ -10,7 +10,7 @@ When `LANGGRAPH_CHECKPOINTING_ENABLED=true`, LangGraph uses `PostgresSaver` with
 
 `POST /api/v1/tasks/{task_id}/resume`
 
-Before enabling this in production, configure database connection pooling, encryption at rest, backup/restore, least-privilege DB users and retention. The current task endpoint still invokes the graph synchronously; move it to an idempotent durable worker queue before horizontal API scaling.
+Before enabling this in production, configure database connection pooling, encryption at rest, backup/restore, least-privilege DB users and retention. The Phase 6 implementation moves coding-task generation to a PostgreSQL-backed idempotent Celery queue when `TASK_QUEUE_ENABLED=true`. Repository indexing remains on FastAPI `BackgroundTasks`; run the queue crash/recovery, failover, load and restore tests in the target deployment before horizontal scaling.
 
 ## 2. Remote sandbox
 

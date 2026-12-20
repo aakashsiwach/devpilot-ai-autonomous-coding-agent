@@ -13,8 +13,8 @@
 ## Phase 2 — Repository intelligence
 - [x] Secure GitHub REST source reader (HTTPS GitHub.com only; read-only)
 - [x] Recursive tree retrieval with truncated-tree protection
-- [x] Conservative Python allowlist, secret/generated-folder filters and file-size limits
-- [x] Syntax-aware Tree-sitter chunks with symbol and line metadata
+- [x] Conservative multi-language source allowlist, secret/generated-folder filters and file-size limits
+- [x] Syntax-aware Tree-sitter chunks with symbol and line metadata for Python, Java, JavaScript, TypeScript and Ruby
 - [x] SHA-256 incremental file detection and stale-file removal
 - [x] OpenAI embedding adapter with 1536-dimension validation
 - [x] PostgreSQL + pgvector persistence and HNSW index
@@ -22,21 +22,22 @@
 - [x] Reciprocal Rank Fusion and lexical-overlap reranking
 - [x] Index status, structure and search API routes
 - [x] Dashboard controls for indexing and code search
-- [ ] Move indexing jobs from FastAPI BackgroundTasks to Celery
-- [ ] Add Java, JavaScript/TypeScript and Ruby parsers
-- [ ] Add import/call graph and cross-file symbol relationships
+- [x] Move repository indexing jobs to the durable PostgreSQL/Celery queue (with a legacy compatibility path)
+- [x] Add Java, JavaScript/TypeScript and Ruby Tree-sitter parsers
+- [x] Persist repository-local symbol definitions, import/call references and resolved cross-file relationships; expose graph retrieval
 - [ ] Add labeled retrieval evaluation fixtures and report results
 
 ## Phase 3 — Coding workflow
 - [x] Commit-pinned retrieval context for coding tasks
 - [x] Structured planner and patch schemas
 - [x] Complete-file model patch proposals and unified diff generation
-- [x] Retrieved-path allowlist, Python syntax, size and changed-file validation
+- [x] Retrieved-path allowlist, language-aware Tree-sitter syntax validation, file-size and changed-file validation for Python, Java, JavaScript, TypeScript/TSX and Ruby
 - [x] Separate structured AI review and bounded revision loop
 - [x] Human review UI to inspect, approve or reject diffs
 - [x] PostgreSQL task snapshots and versioned approval-by-patch-hash records
 - [x] Durable LangGraph PostgreSQL checkpoint adapter and interrupted-task resume endpoint
-- [ ] Add independently hosted reviewer model and evaluated reviewer calibration
+- [x] Add separately configured HTTPS OpenAI-compatible reviewer endpoint/model/credential with strict no-fallback behavior
+- [ ] Add labeled reviewer benchmark cases, calibration scoring and quality/consistency baseline
 
 ## Phase 4 — Validation and GitHub
 - [x] Apply-time source re-fetch pinned to the approved commit
@@ -54,7 +55,9 @@
 - [x] Bounded test-failure repair proposal; every revised patch resets approval and requires a new human decision
 - [ ] Deploy and independently security-test the remote VM/microVM executor
 - [ ] Provision trusted immutable wheelhouses per project/Python runtime and enforce binary-only offline installs in the remote executor
-- [ ] Add approved test-command profiles and integration coverage for project dependency bundles
+- [x] Derive deterministic, fixed allowlisted sandbox test profiles for pytest, Node.js, TypeScript, Maven/Gradle, Java compile and Ruby; do not accept model-supplied commands
+- [x] Integrate profile IDs into local and remote sandbox request/response paths with unit coverage
+- [ ] Provision and attest immutable offline dependency bundles/caches for npm, Maven/Gradle and Ruby in addition to hashed Python wheels
 - [ ] Adversarial guest-escape, egress, disk exhaustion and resource-exhaustion tests
 
 ## Phase 5 — Production readiness
@@ -71,8 +74,40 @@
 - [ ] Enforce tenant-level retention, quotas and membership lifecycle
 - [ ] Add budget enforcement, alerting, dashboards and operational SLOs
 - [ ] Add load, failover, backup/restore and security tests against deployed services
-- [ ] Move task generation/execution to an idempotent durable worker queue
 - [ ] Production deployment hardening, secret management and incident/recovery runbooks
+
+## Phase 6 — Durable worker execution
+- [x] PostgreSQL execution-job ledger with task-scoped idempotency keys and bounded retry policy
+- [x] Atomic worker leases, duplicate-delivery rejection and stale-lease recovery
+- [x] Celery Beat dispatcher that rediscovers queued work after broker/API interruptions
+- [x] Dedicated coding-task worker; the API returns HTTP 202 and exposes job status
+- [x] Refresh task snapshots from PostgreSQL so API replicas observe worker updates
+- [x] Move repository indexing from FastAPI BackgroundTasks to the durable PostgreSQL/Celery queue
+- [ ] Verify worker crash/restart, Redis outage/recovery, lease expiry and duplicate delivery against deployed services
+- [ ] Run load, failover, backup/restore and SLO tests for the queue
+
+## Phase 7 — Multi-language repository intelligence
+- [x] Tree-sitter parsers and syntax-aware chunks for Python, Java, JavaScript, TypeScript/TSX and Ruby
+- [x] Multi-language file allowlist with existing sensitive/generated path and size restrictions
+- [x] Persist code symbol definitions with file/path/language/line metadata
+- [x] Persist import/call references and resolve unambiguous repository-local targets
+- [x] Graph-augmented retrieval after dense/lexical RRF ranking
+- [x] Repository graph inspection API and API documentation
+- [x] Additive Phase 7 SQL migration and startup migration for existing Phase 6 execution-job tables
+- [x] Extend code patch generation, Tree-sitter syntax validation, commit-pinned workspace reconstruction and isolated test-profile selection to Java, JavaScript/TypeScript and Ruby
+- [ ] Add labeled retrieval evaluation fixtures, hit-rate/MRR/nDCG scoring and baseline reports
+
+## Phase 8 — Evaluation, review and operational governance
+- [ ] Add labeled retrieval fixtures and report Recall@k, hit-rate, MRR and nDCG by language
+- [ ] Add labeled code-generation benchmark fixtures and offline regression scoring
+- [x] Add separately configured HTTPS OpenAI-compatible reviewer endpoint/model/credential with strict no-fallback behavior
+- [ ] Add labeled reviewer benchmark cases, calibration scoring and quality/consistency baseline
+- [ ] Add database-backed tenant/project ownership and user/membership lifecycle
+- [ ] Add repository grant administration and audit UI/API
+- [ ] Enforce per-tenant task/token/storage quotas, retention and deletion workflows
+- [ ] Enforce model/provider budgets and stop/circuit-breaker behavior before spend limits are exceeded
+- [ ] Add operational dashboards, alerts, queue lag/error rates and SLO instrumentation
+- [ ] Add deployed backup/restore, failover, load, recovery and security runbooks
 
 ## Definition of done
 A demo task starts from a pinned repository commit, produces a validated AI-reviewed patch, requires human approval, passes an isolated project test profile, and creates a draft PR only after a separate explicit publish action. Persist approvals, traces, logs, artifacts and evaluation outcomes so the run can be reproduced.

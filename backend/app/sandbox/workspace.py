@@ -1,9 +1,9 @@
-"""Build a bounded, commit-pinned Python workspace for isolated tests."""
+"""Build a bounded, commit-pinned multi-language workspace for isolated tests."""
 from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-from app.agents.patching import build_unified_diff, validate_patch
+from app.agents.patching import build_unified_diff, is_safe_source_path, validate_patch
 from app.integrations.github_source import GitHubRepositorySource, parse_github_url
 
 IGNORED_PARTS = {
@@ -13,7 +13,13 @@ IGNORED_PARTS = {
 SENSITIVE_NAMES = {
     ".env", ".env.local", ".env.production", ".env.test", "id_rsa", "id_ed25519",
 }
-CONFIG_NAMES = {"pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
+CONFIG_NAMES = {
+    "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", "package.json",
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+    "tsconfig.json", "jsconfig.json", "pom.xml", "build.gradle", "build.gradle.kts",
+    "settings.gradle", "settings.gradle.kts", "gradlew", "mvnw", "gemfile",
+    "gemfile.lock", "rakefile",
+}
 MAX_WORKSPACE_FILES = 200
 MAX_FILE_BYTES = 250_000
 MAX_WORKSPACE_BYTES = 8_000_000
@@ -37,9 +43,10 @@ def is_safe_workspace_path(path: str) -> bool:
         return False
     name = pure.name.lower()
     return (
-        pure.suffix.lower() == ".py"
+        is_safe_source_path(path)
         or name in CONFIG_NAMES
         or (name.startswith("requirements") and pure.suffix.lower() == ".txt")
+        or name.endswith(".gemspec")
     )
 
 
@@ -67,8 +74,8 @@ def build_task_workspace(
         for item in patch_files:
             path = item.get("path", "")
             content = item.get("content")
-            if not is_safe_workspace_path(path) or not path.endswith(".py"):
-                raise ValueError(f"Unsupported or unsafe approved patch path: {path}")
+            if not is_safe_source_path(path) or not is_safe_workspace_path(path):
+                raise ValueError(f"Unsupported or unsafe approved source path: {path}")
             if not isinstance(content, str):
                 raise ValueError(f"Approved patch content is missing for: {path}")
             if path in changes:
@@ -103,19 +110,19 @@ def build_task_workspace(
                     raise ValueError(f"Patch target is not a regular file: {item.path}")
                 continue
             if item.size > MAX_FILE_BYTES:
-                if item.path in changes or item.path.endswith(".py"):
-                    raise ValueError(f"Workspace source file exceeds {MAX_FILE_BYTES} bytes: {item.path}")
+                if item.path in changes or is_safe_source_path(item.path):
+                    raise ValueError(f"Workspace source/config file exceeds {MAX_FILE_BYTES} bytes: {item.path}")
                 continue
             raw = repository_source.read_blob(repository_name, item.sha, max_bytes=MAX_FILE_BYTES)
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError as exc:
-                if item.path.endswith(".py") or item.path in changes:
-                    raise ValueError(f"Python source is not valid UTF-8: {item.path}") from exc
+                if is_safe_source_path(item.path) or item.path in changes:
+                    raise ValueError(f"Approved source is not valid UTF-8: {item.path}") from exc
                 continue
             if "\x00" in text:
-                if item.path.endswith(".py") or item.path in changes:
-                    raise ValueError(f"Python source contains a NUL byte: {item.path}")
+                if is_safe_source_path(item.path) or item.path in changes:
+                    raise ValueError(f"Approved source contains a NUL byte: {item.path}")
                 continue
             total_bytes += len(raw)
             if total_bytes > MAX_WORKSPACE_BYTES:

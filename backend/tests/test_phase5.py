@@ -149,6 +149,8 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
     calls = []
 
     class FakeResponse:
+        content = b'{\"exit_code\":0,\"profiles\":[\"python-pytest\"]}'
+
         def raise_for_status(self):
             return None
 
@@ -159,6 +161,7 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
                 "duration_seconds": 1.25,
                 "stdout": "1 passed",
                 "stderr": "",
+                "profiles": ["python-pytest"],
                 "artifacts": [{
                     "filename": "report.xml",
                     "media_type": "application/xml",
@@ -199,6 +202,9 @@ def test_remote_runner_sends_bounded_workspace_and_parses_artifacts(monkeypatch)
     assert calls[0][2]["dependencies"][0]["name"] == "requests"
     assert calls[0][2]["dependencies"][0]["sha256_hashes"] == [digest]
     assert calls[0][2]["dependency_install_policy"]["mode"] == "offline-wheelhouse-only"
+    assert calls[0][2]["test_command"] == ["devpilot-profile-runner"]
+    assert calls[0][2]["test_profiles"] == [{"id": "python-pytest"}]
+    assert result.profiles == ["python-pytest"]
 
 
 def test_webhook_task_match_is_scoped_to_repository(monkeypatch):
@@ -302,3 +308,34 @@ def test_approval_audit_allows_reapproval_of_the_same_patch_version_hash():
     )
 
 
+
+
+def test_remote_runner_rejects_unconfirmed_test_profiles(monkeypatch):
+    monkeypatch.setattr(settings, "sandbox_remote_url", "https://runner.example")
+    monkeypatch.setattr(settings, "sandbox_remote_token", "token")
+
+    class FakeResponse:
+        content = b'{"exit_code":0,"profiles":[]}'
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"exit_code": 0, "timed_out": False, "profiles": []}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr("app.sandbox.remote.httpx.Client", FakeClient)
+    with pytest.raises(ValueError, match="did not confirm"):
+        RemoteSandboxRunner().run_tests({"src/main.py": "print('ok')\\n"})

@@ -95,3 +95,32 @@ def test_workspace_rejects_patch_for_unretrieved_path():
             [{"path": "app/auth.py", "content": "pass\n"}],
             source=source,
         )
+
+
+
+def test_workspace_accepts_multi_language_source_patch_and_lockfiles():
+    from app.agents.patching import build_unified_diff
+
+    source = FakeSource()
+    source.files.update({
+        "src/Main.java": "class Main { int value() { return 1; } }\n",
+        "package.json": '{"scripts":{"test":"node --test"}}\n',
+        "package-lock.json": '{"lockfileVersion":3}\n',
+    })
+    updated = "class Main { int value() { return 2; } }\n"
+    diff = build_unified_diff(
+        {"src/Main.java": source.files["src/Main.java"]},
+        {"src/Main.java": updated},
+    )
+    workspace = build_task_workspace(
+        "https://github.com/example/project",
+        "main",
+        "a" * 40,
+        ["src/Main.java"],
+        diff,
+        [{"path": "src/Main.java", "content": updated}],
+        source=source,
+    )
+    assert workspace["src/Main.java"] == updated
+    assert "package.json" in workspace
+    assert "package-lock.json" in workspace

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import time
 from pathlib import PurePosixPath
 
@@ -12,6 +13,7 @@ from app.core.config import settings
 from app.sandbox.dependencies import dependency_profile_sha256, parse_offline_requirements
 from app.sandbox.runner import SandboxTestResult
 from app.sandbox.workspace import is_safe_workspace_path
+from app.sandbox.profiles import select_test_profiles
 
 
 class RemoteSandboxRunner:
@@ -43,6 +45,7 @@ class RemoteSandboxRunner:
 
         dependencies = parse_offline_requirements(safe_files)
         dependency_hash = dependency_profile_sha256(dependencies)
+        test_profiles = select_test_profiles(safe_files)
         started = time.monotonic()
         try:
             with httpx.Client(
@@ -71,21 +74,42 @@ class RemoteSandboxRunner:
                             "cpus": settings.sandbox_cpus,
                             "pids": settings.sandbox_pids_limit,
                         },
-                        "test_command": ["python", "-m", "pytest", "-q"],
+                        "test_profiles": test_profiles,
+                        "test_command": ["devpilot-profile-runner"],
                     },
                 )
                 response.raise_for_status()
+                if len(response.content) > 1_000_000:
+                    raise ValueError("Remote sandbox response exceeds the 1 MB response limit")
                 result = response.json()
         except httpx.HTTPError as exc:
             raise RuntimeError("Remote sandbox request failed") from exc
 
+        if not isinstance(result, dict):
+            raise ValueError("Remote sandbox returned an invalid response object")
         exit_code = result.get("exit_code")
-        if exit_code is not None and not isinstance(exit_code, int):
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool):
             raise ValueError("Remote sandbox returned an invalid exit code")
-        timed_out = bool(result.get("timed_out", False))
-        stdout = str(result.get("stdout", ""))[-60_000:]
-        stderr = str(result.get("stderr", ""))[-60_000:]
-        duration = float(result.get("duration_seconds", time.monotonic() - started))
+        timed_out_value = result.get("timed_out", False)
+        if not isinstance(timed_out_value, bool):
+            raise ValueError("Remote sandbox returned an invalid timeout flag")
+        timed_out = timed_out_value
+        expected_profiles = [str(profile["id"]) for profile in test_profiles]
+        reported_profiles = result.get("profiles")
+        if reported_profiles != expected_profiles:
+            raise ValueError("Remote sandbox did not confirm every requested test profile")
+        stdout_value = result.get("stdout", "")
+        stderr_value = result.get("stderr", "")
+        if not isinstance(stdout_value, str) or not isinstance(stderr_value, str):
+            raise ValueError("Remote sandbox returned invalid test logs")
+        stdout = stdout_value[-60_000:]
+        stderr = stderr_value[-60_000:]
+        try:
+            duration = float(result.get("duration_seconds", time.monotonic() - started))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Remote sandbox returned an invalid duration") from exc
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError("Remote sandbox returned an invalid duration")
         artifact_payloads = result.get("artifacts", [])
         if not isinstance(artifact_payloads, list) or len(artifact_payloads) > 5:
             raise ValueError("Remote sandbox returned an invalid artifact list")
@@ -118,4 +142,5 @@ class RemoteSandboxRunner:
             timed_out=timed_out,
             duration_seconds=max(0.0, duration),
             artifacts=artifacts,
+            profiles=[str(profile["id"]) for profile in test_profiles],
         )

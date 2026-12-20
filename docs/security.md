@@ -26,11 +26,12 @@
 - Set model-specific token prices to make cost estimates meaningful. Metrics are estimates; there is no per-task spend enforcement yet.
 - Test logs are stored in PostgreSQL task/test records and artifacts in PostgreSQL blob records. Use encrypted private object storage for larger/high-volume artifacts and define retention.
 - PostgreSQL checkpoint content may contain code and task context. Protect database credentials, backups and storage encryption; add encrypted checkpoint serialization where policy requires it.
-- The API task generation endpoint still runs synchronously; the Celery worker is not yet the execution queue. Deploy multiple API replicas only after moving long-running jobs to idempotent worker tasks and testing crash recovery.
+- Coding generation can run through a PostgreSQL-backed Celery queue when `TASK_QUEUE_ENABLED=true`. Redis is only the wake-up transport; job identity, attempts and leases are stored in PostgreSQL. Delivery is at-least-once, so verify duplicate delivery, worker crash, stale-lease recovery, queue load and database restore before production. Repository indexing still uses FastAPI `BackgroundTasks`.
 
 ## Not yet certified
 
 - No production VM/microVM executor is shipped or deployed here.
 - No live OAuth/GitHub App installation, actual webhook delivery, external runner, database restore, or model-backed end-to-end run has been performed as part of this code change.
 - No independent penetration test, guest escape test, egress verification, or multi-tenant isolation certification has been performed.
-- The reviewer is still a second structured call to the configured model, not an independent provider/model by default.
+- With `REVIEWER_ENABLED=true`, the review node uses a separately configured HTTPS endpoint, model and API key; it does not silently fall back to the generation model. When disabled, the legacy same-model second call remains available for local compatibility.
+- Reviewer model/provider calibration and a labeled reviewer benchmark remain pending.

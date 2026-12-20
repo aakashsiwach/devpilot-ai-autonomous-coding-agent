@@ -1,13 +1,15 @@
-"""Patch construction and conservative validation.
+"""Patch construction and language-aware, conservative validation.
 
-The agent only proposes edits to indexed, retrieved Python files. This module never
-writes files, runs code, or calls GitHub write APIs.
+The agent only proposes edits to indexed, retrieved source files. This module never writes
+files, runs code, or calls GitHub write APIs.
 """
 from __future__ import annotations
 
 import ast
 import difflib
 from pathlib import PurePosixPath
+
+from app.rag.parser import detect_language, source_syntax_error
 
 
 def is_safe_source_path(path: str) -> bool:
@@ -18,7 +20,7 @@ def is_safe_source_path(path: str) -> bool:
     pure = PurePosixPath(path)
     if any(part in {"", ".", ".."} for part in pure.parts):
         return False
-    return pure.suffix.lower() == ".py"
+    return detect_language(path) is not None
 
 
 def build_unified_diff(originals: dict[str, str], updates: dict[str, str]) -> str:
@@ -105,10 +107,17 @@ def validate_patch(
         if len(content.encode("utf-8")) > 250_000:
             errors.append(f"Updated file exceeds 250 KB: {path}")
             continue
-        try:
-            ast.parse(content, filename=path)
-        except SyntaxError as exc:
-            errors.append(f"Updated Python file has a syntax error ({path}:{exc.lineno}): {exc.msg}")
+
+        language = detect_language(path)
+        if language == "python":
+            try:
+                ast.parse(content, filename=path)
+            except SyntaxError as exc:
+                errors.append(f"Updated Python file has a syntax error ({path}:{exc.lineno}): {exc.msg}")
+        else:
+            syntax_error = source_syntax_error(path, content)
+            if syntax_error:
+                errors.append(f"Updated source file is not syntactically valid ({path}): {syntax_error}")
 
     if not any(line.startswith("@@ ") for line in lines):
         errors.append("Unified diff contains no hunks")

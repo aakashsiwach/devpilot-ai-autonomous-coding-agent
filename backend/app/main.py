@@ -3,13 +3,13 @@ import base64
 import hmac
 import json
 from collections.abc import AsyncIterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.graph import resume_task_graph, run_task_graph
@@ -55,6 +55,11 @@ from app.persistence import (
 )
 from app.sandbox.workspace import build_task_workspace
 from app.store import repositories, tasks
+from app.worker.jobs import (
+    enqueue_execution_job,
+    get_execution_job_for_repository,
+    get_execution_job_for_task,
+)
 
 app = FastAPI(
     title=settings.app_name,
@@ -96,18 +101,18 @@ async def enforce_auth_rate_limits_and_persistence(request: Request, call_next):
             index = parts_for_restore.index("repositories")
             if len(parts_for_restore) > index + 1:
                 repository_id = parts_for_restore[index + 1]
-                if repository_id not in repositories:
-                    restored = load_repository(repository_id)
-                    if restored is not None:
-                        repositories[repository_id] = restored
+                restored = load_repository(repository_id)
+                if restored is not None:
+                    repositories[repository_id] = restored
         if "tasks" in parts_for_restore:
             index = parts_for_restore.index("tasks")
             if len(parts_for_restore) > index + 1:
                 task_id = parts_for_restore[index + 1]
-                if task_id not in tasks:
-                    restored = load_task(task_id)
-                    if restored is not None:
-                        tasks[task_id] = restored
+                # Workers update PostgreSQL independently of this API process.
+                # Refresh cached objects so API replicas observe worker progress.
+                restored = load_task(task_id)
+                if restored is not None:
+                    tasks[task_id] = restored
 
     if settings.auth_required and not excluded and path.startswith("/api/v1/"):
         token = token_from_request(request)
@@ -202,6 +207,7 @@ def health() -> dict[str, str | bool]:
         "sandbox_backend": settings.sandbox_backend,
         "persistence_enabled": settings.persistence_enabled,
         "langgraph_checkpointing_enabled": settings.langgraph_checkpointing_enabled,
+        "task_queue_enabled": settings.task_queue_enabled,
         "auth_required": settings.auth_required,
     }
 
@@ -254,6 +260,42 @@ def index_repository(repository_id: str, background_tasks: BackgroundTasks) -> d
     repository = repositories.get(repository_id)
     if not repository:
         raise HTTPException(status_code=404, detail="Repository not found")
+
+    if settings.task_queue_enabled:
+        existing_job = get_execution_job_for_repository(repository_id)
+        if repository.index_status in {"queued", "indexing"}:
+            if existing_job is not None and existing_job["status"] in {"queued", "running"}:
+                return {
+                    "repository_id": repository_id,
+                    "status": existing_job["status"],
+                    "job_id": existing_job["job_id"],
+                }
+            raise HTTPException(status_code=409, detail="Repository indexing is already running")
+        if not settings.persistence_enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Durable repository indexing requires PERSISTENCE_ENABLED=true",
+            )
+        repository.index_status = "queued"
+        repository.index_error = None
+        try:
+            persist_repository(repository)
+            job = enqueue_execution_job(
+                job_type="repository_index",
+                repository_id=repository.id,
+                payload={"branch": repository.default_branch},
+                idempotency_key=f"repository-index:{repository.id}:{uuid4().hex}",
+            )
+        except Exception as exc:
+            repository.index_status = "failed"
+            repository.index_error = "Unable to create durable repository-index job"
+            raise HTTPException(status_code=503, detail=repository.index_error) from exc
+        return {
+            "repository_id": repository_id,
+            "status": job["status"],
+            "job_id": job["job_id"],
+        }
+
     if repository.index_status in {"queued", "indexing"}:
         raise HTTPException(status_code=409, detail="Repository indexing is already running")
     repository.index_status = "queued"
@@ -267,6 +309,17 @@ def index_repository(repository_id: str, background_tasks: BackgroundTasks) -> d
     return {"repository_id": repository_id, "status": "queued"}
 
 
+@app.get("/api/v1/repositories/{repository_id}/index/job")
+def repository_index_job(repository_id: str) -> dict:
+    repository = repositories.get(repository_id)
+    if not repository:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    job = get_execution_job_for_repository(repository_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="No durable index job exists for this repository")
+    return job
+
+
 @app.get("/api/v1/repositories/{repository_id}/index")
 def repository_index_status(repository_id: str) -> dict:
     repository = repositories.get(repository_id)
@@ -275,6 +328,7 @@ def repository_index_status(repository_id: str) -> dict:
     return {
         "repository_id": repository_id,
         "status": repository.index_status,
+        "job": get_execution_job_for_repository(repository_id),
         "indexed_commit_sha": repository.indexed_commit_sha,
         "indexed_file_count": repository.indexed_file_count,
         "indexed_chunk_count": repository.indexed_chunk_count,
@@ -306,6 +360,92 @@ def repository_structure(repository_id: str) -> dict:
         }
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail="Repository index database is unavailable") from exc
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/repositories/{repository_id}/graph")
+def repository_graph(repository_id: str, limit: int = 200) -> dict:
+    if repository_id not in repositories:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    try:
+        repository_uuid = UUID(repository_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Repository not found") from exc
+    if limit < 1 or limit > 1000:
+        raise HTTPException(status_code=422, detail="Graph limit must be between 1 and 1000")
+    session = get_session()
+    try:
+        rows = session.execute(
+            text("""
+                SELECT relationship.id::text AS id,
+                       relationship.relation_type,
+                       relationship.target_name AS reference_name,
+                       relationship.evidence_line,
+                       source_symbol.id::text AS source_id,
+                       source_symbol.name AS source_name,
+                       source_symbol.kind AS source_kind,
+                       source_symbol.start_line AS source_start_line,
+                       source_file.path AS source_path,
+                       target_symbol.id::text AS target_id,
+                       target_symbol.name AS resolved_target_name,
+                       target_symbol.kind AS target_kind,
+                       target_symbol.start_line AS target_start_line,
+                       target_file.path AS target_path
+                FROM code_relationships relationship
+                JOIN code_symbols source_symbol
+                  ON source_symbol.id = relationship.source_symbol_id
+                JOIN code_files source_file
+                  ON source_file.id = source_symbol.file_id
+                LEFT JOIN code_symbols target_symbol
+                  ON target_symbol.id = relationship.target_symbol_id
+                LEFT JOIN code_files target_file
+                  ON target_file.id = target_symbol.file_id
+                WHERE relationship.repository_id = :repository_id
+                ORDER BY source_file.path, relationship.evidence_line
+                LIMIT :limit
+            """),
+            {"repository_id": repository_uuid, "limit": limit},
+        ).mappings().all()
+
+        nodes: dict[str, dict] = {}
+        edges = []
+        for row in rows:
+            source_id = row["source_id"]
+            nodes[source_id] = {
+                "id": source_id,
+                "name": row["source_name"],
+                "kind": row["source_kind"],
+                "path": row["source_path"],
+                "line": row["source_start_line"],
+            }
+            target_id = row["target_id"]
+            if target_id:
+                nodes[target_id] = {
+                    "id": target_id,
+                    "name": row["resolved_target_name"],
+                    "kind": row["target_kind"],
+                    "path": row["target_path"],
+                    "line": row["target_start_line"],
+                }
+            edges.append({
+                "id": row["id"],
+                "source": source_id,
+                "target": target_id,
+                "relation": row["relation_type"],
+                "target_name": row["reference_name"],
+                "resolved_target_name": row["resolved_target_name"],
+                "line": row["evidence_line"],
+                "resolved": target_id is not None,
+            })
+        return {
+            "repository_id": repository_id,
+            "nodes": list(nodes.values()),
+            "edges": edges,
+            "resolved_edges": sum(1 for edge in edges if edge["resolved"]),
+        }
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Repository symbol graph is unavailable") from exc
     finally:
         session.close()
 
@@ -404,6 +544,10 @@ async def task_events(task_id: str) -> StreamingResponse:
     async def stream() -> AsyncIterator[str]:
         last = 0
         while True:
+            if settings.persistence_enabled:
+                restored = load_task(task_id)
+                if restored is not None:
+                    tasks[task_id] = restored
             current = tasks.get(task_id)
             if current is None:
                 break
@@ -424,11 +568,21 @@ async def task_events(task_id: str) -> StreamingResponse:
 
 
 @app.post("/api/v1/tasks/{task_id}/run")
-def run_task(task_id: str) -> dict:
+def run_task(task_id: str, response: Response) -> dict:
     task = tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     if task.status != TaskStatus.QUEUED:
+        if settings.task_queue_enabled:
+            existing_job = get_execution_job_for_task(task_id)
+            if existing_job is not None:
+                response.status_code = 202
+                return {
+                    "task_id": task_id,
+                    "job_id": existing_job["job_id"],
+                    "status": existing_job["status"],
+                    "queue": "postgresql-celery",
+                }
         raise HTTPException(status_code=409, detail="Task is not queued")
 
     repository = repositories.get(task.repository_id)
@@ -444,6 +598,53 @@ def run_task(task_id: str) -> dict:
             status_code=409,
             detail="This MVP only runs tasks on the repository's indexed default branch",
         )
+
+    if settings.task_queue_enabled:
+        if not settings.persistence_enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Durable task execution requires PERSISTENCE_ENABLED=true",
+            )
+        task.base_commit_sha = repository.indexed_commit_sha
+        task.updated_at = utcnow()
+        try:
+            # Persist the task snapshot before inserting the job row (the job has a task FK).
+            persist_task(task, actor_id="system")
+            job = enqueue_execution_job(
+                task.id,
+                job_type="coding_task",
+                payload={"indexed_commit_sha": repository.indexed_commit_sha},
+                idempotency_key=f"coding-task:{task.id}:generation:v1",
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Coding task could not be durably queued",
+            ) from exc
+
+        if not any(event.get("job_id") == job["job_id"] for event in task.events):
+            task.events.append({
+                "step": "queue",
+                "status": "queued",
+                "message": "Coding workflow was durably queued for a worker.",
+                "job_id": job["job_id"],
+            })
+            task.updated_at = utcnow()
+            try:
+                persist_task(task, actor_id="system")
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Queued task event could not be persisted",
+                ) from exc
+
+        response.status_code = 202
+        return {
+            "task_id": task_id,
+            "job_id": job["job_id"],
+            "status": job["status"],
+            "queue": "postgresql-celery",
+        }
 
     task.status = TaskStatus.RUNNING
     task.base_commit_sha = repository.indexed_commit_sha
@@ -506,6 +707,17 @@ def run_task(task_id: str) -> dict:
         "revision_count": task.revision_count,
         "retrieved_paths": task.retrieved_paths,
     }
+
+
+@app.get("/api/v1/tasks/{task_id}/job")
+def get_task_job(task_id: str) -> dict:
+    task = tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    job = get_execution_job_for_task(task_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="No durable execution job exists for this task")
+    return job
 
 
 @app.post("/api/v1/tasks/{task_id}/resume")
@@ -680,7 +892,7 @@ def execute_approved_task(task_id: str) -> dict:
     task.events.append({
         "step": "sandbox",
         "status": "started",
-        "message": "Rebuilding the approved commit snapshot and running Python tests in an isolated container",
+        "message": "Rebuilding the approved commit snapshot and running allowlisted language-specific tests in an isolated container",
     })
     try:
         source = GitHubRepositorySource(token=get_github_token(parse_github_url(repository.clone_url), access="read"))
@@ -810,7 +1022,7 @@ def publish_tested_task(task_id: str) -> dict:
             "## Validation\n\n"
             "- Human approval recorded before execution\n"
             "- Patch provenance revalidated against the pinned base commit\n"
-            "- Python tests passed in a disposable container with network disabled\n\n"
+            "- Approved repository test profiles passed in a disposable sandbox with network disabled\n\n"
             f"Base commit: {task.base_commit_sha}\n\n"
             "This is a draft Pull Request for final maintainer review."
         )
